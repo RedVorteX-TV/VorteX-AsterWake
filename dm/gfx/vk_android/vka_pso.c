@@ -1943,7 +1943,11 @@ static long rss_anon_mb(void) {
 // The store was read and appended (~400 MB a long hold) through the page cache: written out here, then dropped (vka_cache_drop_pages leaves dirty pages)
 static void hold_give_back(void) {
     long a0 = rss_anon_mb(); uint64_t t0 = now_ns();
+#ifdef NX_LINUX
+    malloc_trim(0);   // glibc has no M_PURGE: malloc_trim gives the free heap pages back
+#else
     mallopt(M_PURGE, 0);
+#endif
     uint64_t t1 = now_ns();
     pred_store_uncache();
     VLOG("memory after the boot hold: anonymous %ld -> %ld MiB (the compiles' free heap given back in %.0f ms); prediction store written out and out of the page cache in %.0f ms",

@@ -30,6 +30,9 @@ usage() { sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; }
 
 # the system's SDL3 when it has one; else the copy in here (X11 only)
 if ! { ldconfig -p 2>/dev/null | grep -q 'libSDL3\.so\.0'; }; then export LD_LIBRARY_PATH="$APPDIR/usr/lib/sdl3${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"; fi
+# the system's spirv-val when it has one (Prepare needs it); else the copy in here, when the image carries one (linux/appimage/odin-build-appimage.sh:
+# an image-based system such as ArmadaOS has no package for it without layering). Its wrapper loads only its own libraries
+if ! command -v spirv-val >/dev/null && [ -x "$APPDIR/usr/lib/spirv-tools/bin/spirv-val" ]; then export PATH="$APPDIR/usr/lib/spirv-tools/bin:$PATH"; fi
 
 CONF="${XDG_CONFIG_HOME:-$HOME/.config}/asterwake"
 SELF=${APPIMAGE:-$0}
@@ -174,6 +177,7 @@ prepare() {
   while [ ! -f "$LOGF.rc" ]; do sleep 1; done
   if [ "$(cat "$LOGF.rc")" = 0 ] && [ -f "$OUT.new/pack.tsv" ]; then
     rm -rf "$OUT.old"; [ -d "$OUT" ] && mv "$OUT" "$OUT.old"; mv "$OUT.new" "$OUT"; rm -rf "$OUT.old"
+    mkdir -p "$CONF"; echo "$f" > "$CONF/$i.nup"   # the game file just prepared is the one to play (find_nup), wherever it is (an SD card's ROM folder)
     install_entries >/dev/null 2>&1
     Z --info --text="$(awk -F'\t' '$1=="name"{print $2}' "$OUT/pack.tsv") is ready.\nIts pack: $(tilde "$OUT")"
   else

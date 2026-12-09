@@ -2,7 +2,7 @@
 # The host's own sources are compiled with __ANDROID__ defined (they select their Linux-kernel paths with it) and NX_LINUX=1 (the few places where Bionic and glibc differ).
 #   cmake -S linux/host -B linux/build -G Ninja -DCMAKE_TOOLCHAIN_FILE=linux/host/aarch64-clang.cmake -DGAME=<base game title ID>
 cmake_minimum_required(VERSION 3.22)
-project(nxhost_linux C ASM)
+project(nxhost_linux C CXX ASM)   # CXX: the companion runtime (as android/host)
 if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
   message(FATAL_ERROR "nxhost runs the game's own ARM64 code: build for aarch64")
 endif()
@@ -17,6 +17,10 @@ set(TP ${ROOT}/dm/third_party)
 set(SHIM ${ROOT}/linux/shim)
 set(AND ${ROOT}/android/host)
 set(GEN ${CMAKE_CURRENT_BINARY_DIR}/gen)
+# Companion runtime (dm/third_party/*/aw_companion.h), as in android/host/CMakeLists.txt: dm/host/companion*.c include it
+file(GLOB companion_api CONFIGURE_DEPENDS "${TP}/*/aw_companion.h")
+get_filename_component(companion_src "${companion_api}" DIRECTORY)
+add_subdirectory("${companion_src}" ${CMAKE_CURRENT_BINARY_DIR}/companion)
 
 set(ASM_IN ${HOST}/entry.S ${GFX}/nvn/nvn_entry.S ${GFX}/nvn/nvn_thunks.S)
 set(ASM_OUT)
@@ -89,4 +93,4 @@ file(GLOB VKA_C ${GFX}/vk_android/*.c)
 set_source_files_properties(${VKA_C} PROPERTIES COMPILE_OPTIONS -O2)
 # -rdynamic: the host looks some of its own symbols up by name (dlsym); the tables it collects are read through __start_ / __stop_
 target_link_options(nxhost PRIVATE -rdynamic -Wl,--allow-shlib-undefined)
-target_link_libraries(nxhost PRIVATE vpx dav1d zstddec SDL3 xcb m dl z pthread)   # libvulkan is opened at run time (vka_dev.c)
+target_link_libraries(nxhost PRIVATE aw_companion vpx dav1d zstddec SDL3 xcb m dl z pthread)   # libvulkan is opened at run time (vka_dev.c)

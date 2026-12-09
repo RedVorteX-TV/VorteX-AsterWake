@@ -62,6 +62,8 @@ write_settings() { mkdir -p "$CONF"
 #NX_SCENE=s075
 #   3D resolution (Star Fox only; best in the game's own <title ID>.env): s060, s075 or s100 (60, 75 or 100 % of the screen,
 #   heavier as it grows), nodynres (the game's 50 %, no dynamic resolution). Default: the game's own (dynamic, 768x432 measured).
+#   Ocarina of Time: its Resolution presets: performance (1280x720 window, 3D scene fixed at 540p), medium (1080p window,
+#   scene fixed at 720p) or quality (1080p, the game's own); the scene's overlay is made by Prepare.
 #NX_FRAMEGEN=1
 #   Frame generation (Lossless Scaling): adds made-up frames between the game's frames for smoother motion.
 #   1 = on, 0 = off. Default: off. Needs Lossless.dll: found by itself in Steam's Lossless Scaling folder,
@@ -301,6 +303,19 @@ loadenv() { [ -f "$1" ] || return 0
     case "$k" in DM_*|NX_*|SDL_*|NXHOST_*) [ "$l" != "$k" ] && setdef "$k" "$v" ;; esac
   done < "$1"; }
 loadenv "$CONF/$ID.env"; loadenv "$CONF/settings.env"
+# A Resolution preset (game.tsv res_preset <id> <window> <default|floor:N|fixed:N> <label>; Ocarina of Time), as ResPresets does on Android: NX_SCENE=<id> sets the
+# window (the graphics_scale row of that size: DM_GRAPHICS_SCALE, DM_OPMODE) and, for a preset with its own scene, the pack's RomFS overlay of it (pack.tsv
+# scene_res <id> <folder>) as DM_ROMFS_OVERLAY. Before the defaults below, so the preset's window wins over them (a variable set by hand still wins)
+if [ -n "${NX_SCENE:-}" ]; then
+  rw=$(awk -F'\t' -v n="$NX_SCENE" '$1=="res_preset" && $2==n {print $3; exit}' "$PACK/game.tsv" 2>/dev/null)
+  if [ -n "$rw" ]; then
+    gs=$(awk -F'\t' -v w="$rw" '$1=="graphics_scale" && $2==w {print $3, $4; exit}' "$PACK/game.tsv" 2>/dev/null)
+    [ -n "$gs" ] && { setdef DM_GRAPHICS_SCALE "${gs%% *}"; setdef DM_OPMODE "${gs#* }"; }
+    ov=$(awk -F'\t' -v n="$NX_SCENE" '$1=="scene_res" && $2==n {print $3; exit}' "$PACK/pack.tsv" 2>/dev/null)
+    if [ -n "$ov" ] && [ -d "$PACK/$ov" ]; then setdef DM_ROMFS_OVERLAY "$PACK/$ov"; note "resolution preset $NX_SCENE: window $rw, DM_ROMFS_OVERLAY $PACK/$ov"
+    else note "resolution preset $NX_SCENE: window $rw$(awk -F'\t' -v n="$NX_SCENE" '$1=="res_preset" && $2==n && $4!="default" {print " [RED] the pack has no overlay for its scene (Prepare again)"}' "$PACK/game.tsv")"; fi
+  fi
+fi
 setdef DM_VK_PRUNE_MS 3   # texture cache evictions spread over frames: all at once they froze a frame for about a second
 setdef DM_OPMODE handheld; setdef DM_GRAPHICS_SCALE 2; setdef DM_MEM_FILEBACK 1; setdef DM_MEM_FILEBACK_KINDS shader,texture
 # No swap: the measured texture cache limit (free memory less a reserve) falls below what a scene needs and textures are uploaded again every frame
@@ -320,7 +335,7 @@ elif [ -n "$cap" ]; then setdef DM_FPS_TARGET "$cap"; fi
 # arguments, {s} replaced by its scale, go to the host as DM_GAME_ARGS_ADD (dm/host/main.c), as SceneRes.argLine does on Android
 if [ -n "${NX_SCENE:-}" ]; then
   sa=$(awk -F'\t' -v n="$NX_SCENE" '$1=="scene_arg" && $2==n {a=$4; gsub(/\{s\}/, $3, a); print a; exit}' "$PACK/game.tsv" 2>/dev/null)
-  if [ -n "$sa" ]; then setdef DM_GAME_ARGS_ADD "$sa"; note "3D resolution $NX_SCENE: DM_GAME_ARGS_ADD $sa"; else note "3D resolution $NX_SCENE: not a choice of this game, the game's own"; fi
+  if [ -n "$sa" ]; then setdef DM_GAME_ARGS_ADD "$sa"; note "3D resolution $NX_SCENE: DM_GAME_ARGS_ADD $sa"; elif [ -z "$rw" ]; then note "3D resolution $NX_SCENE: not a choice of this game, the game's own"; fi
 fi
 if [ -n "${NX_DRS:-}" ] && gt drs_ctl; then [ "$NX_DRS" -ge 100 ] 2>/dev/null && setdef DM_DRS 100,100 || setdef DM_DRS "$NX_DRS,100"; fi
 if [ "${NX_FRAMEGEN:-0}" = 1 ]; then

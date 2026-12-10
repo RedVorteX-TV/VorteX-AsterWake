@@ -13,7 +13,7 @@ import os, sys, time, zlib, struct, shutil, subprocess
 SUFFIX = ' (Asterwake)'
 OLD_SUFFIX, OLD_ICON = ' (BananaNative)', '/banananative.png'   # (shortcuts and icon of the earlier name)
 PATHVAR = 'PATH=/usr/local/bin:/usr/bin:/bin'
-LAUNCHER = 'Asterwake'   # the game window's shortcut (--launcher)
+LAUNCHER, OLD_LAUNCHER = 'Asterwake Launcher', 'Asterwake'   # the game window's shortcut (--launcher), and its earlier name (renamed to it, as the games' OLD_SUFFIX)
 
 # ---- binary VDF: a map is a list of (type, key, value); types 0 map, 1 string, 2 int32, 3 float32, 7 uint64, end 8
 def parse(b):
@@ -98,9 +98,10 @@ def add(vdf, exe, icon, games):
         label = (name + SUFFIX if pack else name).encode(); opts = (f'{PATHVAR} %command% "{pack}"' if pack else f'{PATHVAR} %command%').encode()
         e = next((v for _, _, v in sc if get(v, 'AppName') == label), None)
         if e is None:
-            e = next((v for _, _, v in sc if get(v, 'AppName') == (name + OLD_SUFFIX).encode()), None)
+            was = (name + OLD_SUFFIX) if pack else OLD_LAUNCHER
+            e = next((v for _, _, v in sc if get(v, 'AppName') == was.encode() and (pack or b'"' not in (get(v, 'LaunchOptions') or b''))), None)
             if e is not None:
-                put(e, 1, b'AppName', label); said.append(f'renamed: {name + OLD_SUFFIX} → {label.decode()}')
+                put(e, 1, b'AppName', label); said.append(f'renamed: {was} → {label.decode()}')
                 if (get(e, 'icon') or b'').endswith(OLD_ICON.encode()): put(e, 1, b'icon', icon.encode())
         if e is None:
             e = []; sc.append((0, str(max([int(k) for _, k, _ in sc if k.isdigit()], default=-1) + 1).encode(), e))

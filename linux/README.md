@@ -209,7 +209,7 @@ libadwaita for python3 (python3-gobject; ArmadaOS has them) it is `launcher_gtk.
 driven by a controller (SDL3's gamepad events through the image's `libSDL3`: d-pad or left stick moves, A chooses, B goes back,
 left / right change a setting) as well as by touch and mouse. One card per game with **Play**, **Game settings**, **Add to Steam**,
 **Last log** (the newest log, scrolled to its end) and **Prepare** / **Prepare again**; **Settings** (every game), **Add Asterwake
-to Steam** (this window as the shortcut `Asterwake`: `--steam-launcher`) and **Add a game file**. Game settings, saved as they
+to Steam** (this window as the shortcut `Asterwake Launcher`: `--steam-launcher`) and **Add a game file**. Game settings, saved as they
 change into `<title ID>.env`: the Resolution preset, frame rate cap, upscaler, console mode, vegetation (where the profile has
 `mesh_vegetation_cut`), stretch, overlay, background pipelines, predicted pipelines, instanced draws, classic render passes,
 Fast FP16 (`NX_FP16=1`: `TU_DEBUG=fp16`), Xbox labels, RAM saver, CPU policy, frame generation, every `option` row of the game's

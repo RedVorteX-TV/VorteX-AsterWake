@@ -5,7 +5,7 @@
 #   Asterwake.AppImage --games           the prepared packs found (title ID, name, pack folder, host here or not)
 #   Asterwake.AppImage --install         menu entries: the picker and one per game found (also listed by Steam's "Add a Non-Steam Game")
 #   Asterwake.AppImage --steam [--close-steam] [title ID ...]   Steam shortcuts for Game Mode, launch options filled in (Steam must be closed)
-#   Asterwake.AppImage --steam-launcher [--close-steam]        a Steam shortcut of the game window itself ("Asterwake")
+#   Asterwake.AppImage --steam-launcher [--close-steam]        a Steam shortcut of the game window itself ("Asterwake Launcher")
 #   Asterwake.AppImage --list            title IDs this AppImage has a host for
 #   Asterwake.AppImage --update          update: merge upstream into the fork and build again (an AppImage built on this device)
 #   Asterwake.AppImage --selftest [ID]   the Vulkan self-test of one host (no game needed)

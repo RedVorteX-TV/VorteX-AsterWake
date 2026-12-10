@@ -76,7 +76,15 @@ two 960x540 passes of about 515 draws at 5.7 ms each and two of about 280 at 4.6
 options (`DM_VK_PROFILE_EDITS`, `DM_VK_MESH_PAYLOAD_DIRECT`, `DM_VK_RAWLOAD`) 31.0, and their first start rebuilds the pipelines
 (410 s). `TU_DEBUG=sysmem` 29.3, `TU_DEBUG=gmem` 26.2. The profile now recommends Skip occlusion counts on this GPU (`game.tsv`).
 
-Open: in about half the runs the 3D scene goes white outdoors a few seconds after the load and stays white (the HUD is right, the
-scene shows faintly under it: over-exposed); seen with every setting tried. The textures the full-screen passes read have the same
-statistics in white and in right runs (`DM_VK_TEX_STATS`), and no log line tells them apart; `DM_VK_NANSCAN` reports every
-R11G11B10F target as NaN in both, so it does not tell them apart either. Leaving the area and coming back is untested.
+Open, less often: in some runs the 3D scene goes white outdoors a few seconds after the load and stays white (the HUD right, the
+scene faint under it: over-exposed). Kokiri Forest standing still, shot at 100 s (`~/asterwake-test/idle.sh`), 2026-12-10:
+- Before `DM_VK_IMG_GPU_PSI` defaulted to 0 on Linux: white in about 13 of 22 runs. With it: white in 8 of 29. Forcing the old
+  behaviour (`DM_VK_IMG_GPU_PSI=1`) gives white in 3 of 3. Then about 20 GPU-written targets are evicted at the load (240x135, 480x270,
+  640x360 and 960x540 DEPTH32F and RGBA16F-sized ones among them) and come back as zeros. So lost target content is enough to cause it,
+  but the remaining white runs evict nothing (no `evicted under memory pressure` line).
+- Ruled out: the two 1x1 RGBA32F linear textures that are copied back for the CPU (copies of GPU-written 1x1s at the load, values
+  about `1 1.015 6..19 20`, likely the game's GPU-load profiler). They hold the same values in white and right runs. Uploading the
+  CPU's writes to them even when the edge hashes call them unchanged made it worse (white in 4 of 6), and never uploading them
+  (`DM_VK_WB_FOLLOW=0`) gave 3 of 3 right, which says nothing at this rate.
+- Earlier: the textures the full-screen passes read have the same statistics in white and right runs (`DM_VK_TEX_STATS`), and
+  `DM_VK_NANSCAN` reports every R11G11B10F target as NaN in both. Leaving the area and coming back is untested.

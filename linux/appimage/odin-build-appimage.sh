@@ -63,7 +63,19 @@ mkdir -p "$APPDIR/usr/share/asterwake"; cp "$ROOT/linux/tools/asterwake-governor
 HEAD=$(git -C "$ROOT" rev-parse HEAD)
 git -C "$ROOT" fetch -q upstream 2>/dev/null || true
 BASE=$(git -C "$ROOT" merge-base HEAD upstream/main 2>/dev/null || true)
-if [ -n "$BASE" ] && [ -z "$(git -C "$ROOT" diff --name-only "$BASE" HEAD -- scripts dm/gfx/tools dm/games linux/tools dm/gfx/nvn/dmsh_chain_vk.h)" ]; then
+# (a game.tsv whose changed lines are all comments or rows other than build / fps_decouple does not count: the rewriter reads only those rows,
+# scripts/pack_android.py; the rest is the host's and the launcher's, built into this image)
+packer_diff() {
+  for f in $(git -C "$ROOT" diff --name-only "$BASE" HEAD -- scripts dm/gfx/tools dm/games linux/tools dm/gfx/nvn/dmsh_chain_vk.h); do
+    case "$f" in
+      dm/games/*/game.tsv)
+        git -C "$ROOT" diff -U0 "$BASE" HEAD -- "$f" | grep -E '^[+-]' | grep -vE '^(\+\+\+|---) ' | sed 's/^[+-]//' |
+          grep -qE '^(build|fps_decouple)([[:space:]]|$)' && echo "$f" ;;
+      *) echo "$f" ;;
+    esac
+  done
+}
+if [ -n "$BASE" ] && [ -z "$(packer_diff)" ]; then
   SC=$BASE; SU=$UPSTREAM_URL
 else
   SC=$HEAD; SU=${NX_SOURCE_URL:-}

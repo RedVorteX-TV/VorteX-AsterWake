@@ -14,7 +14,15 @@ ArmadaOS is an image-based system: the build tools go in a toolbox, not in the s
     git clone <this repository> ~/src/asterwake
     git -C ~/src/asterwake remote add upstream https://github.com/Link-248/asterwake.git
 
-## Build (and update)
+## Update from the AppImage
+
+The picker's **Update Asterwake...** (or `Asterwake-aarch64.AppImage --update`) does the steps below by itself: it fetches the
+fork and upstream, lists what is new, merges it (a conflict is aborted, nothing changes, and it says so), pushes the result to
+the fork, builds again in the toolbox and starts the new AppImage. It says when the shader ABI changed (then Prepare each game
+again). It works for an AppImage built on this device: `odin-build-appimage.sh` records the checkout and the toolbox in the
+image (`usr/share/asterwake/build-source`; `~/.config/asterwake/build-source` overrides it). Log: `~/.local/share/asterwake/update.log`.
+
+## Build (and update) by hand
 
     cd ~/src/asterwake
     git pull                                       # this fork
@@ -34,7 +42,8 @@ Open it from the desktop (zenity picker; PyQt6 is not on the image):
   Ocarina of Time took 1 h 15 min, 42,848 shaders. It remembers the `.nup` it prepared, so Play finds it.
 - **Play**: the first start of a game compiles its pipeline list before the game goes on (a black window: Ocarina of Time,
   5,596 pipelines, several minutes, once; later starts 1.6 s).
-- **Add to Steam**, for Game Mode.
+- **Add to Steam**, for Game Mode (`--steam --close-steam` from a terminal).
+- **Update Asterwake...**, above.
 
 Differences from `build-appimage.sh`: the image carries `spirv-val` (ArmadaOS has none) and puts it on `PATH` only where the
 system has none; SDL3 is the system's (`/usr/lib64/libSDL3.so.0` copied as the fallback).

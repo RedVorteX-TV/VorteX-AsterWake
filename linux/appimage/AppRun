@@ -6,6 +6,7 @@
 #   Asterwake.AppImage --install         menu entries: the picker and one per game found (also listed by Steam's "Add a Non-Steam Game")
 #   Asterwake.AppImage --steam [--close-steam] [title ID ...]   Steam shortcuts for Game Mode, launch options filled in (Steam must be closed)
 #   Asterwake.AppImage --list            title IDs this AppImage has a host for
+#   Asterwake.AppImage --update          update: merge upstream into the fork and build again (an AppImage built on this device)
 #   Asterwake.AppImage --selftest [ID]   the Vulkan self-test of one host (no game needed)
 # Settings: ~/.config/asterwake/settings.env (every game) and <title ID>.env (one game), lines KEY=VALUE
 # (docs/env_switches.tsv). Saves, caches and logs: ~/.local/share/asterwake/<title ID>/.
@@ -26,7 +27,7 @@ note "start: $* | DISPLAY=$DISPLAY WAYLAND_DISPLAY=$WAYLAND_DISPLAY XAUTHORITY=$
 # a dialog when there is no terminal to read the message (a double-click, a menu entry), and zenity is there
 GUI=0; { [ ! -t 2 ] || [ "${NX_GUI:-0}" = 1 ]; } && { [ -n "$DISPLAY" ] || [ -n "$WAYLAND_DISPLAY" ]; } && command -v zenity >/dev/null && GUI=1
 die() { echo "Asterwake: $*" >&2; note "stopped: $*"; [ $GUI = 1 ] && zenity --error --title=Asterwake --width=480 --text="$*" 2>/dev/null; exit 2; }
-usage() { sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; }
 
 # the system's SDL3 when it has one; else the copy in here (X11 only)
 if ! { ldconfig -p 2>/dev/null | grep -q 'libSDL3\.so\.0'; }; then export LD_LIBRARY_PATH="$APPDIR/usr/lib/sdl3${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"; fi
@@ -185,6 +186,46 @@ prepare() {
   else
     rm -rf "$OUT.new"; Z --error --text="Preparing failed. The last lines of its log ($(tilde "$LOGF")):\n\n$(grep -v '^progress' "$LOGF" | tail -6)"
   fi; }
+# Update (an AppImage built on this device by linux/appimage/odin-build-appimage.sh, which writes usr/share/asterwake/build-source: the checkout and the
+# toolbox it was built from): fetches the fork (origin) and upstream, shows what is new, merges it (fast-forward from the fork, then upstream's main; a
+# conflict is aborted and left to a person), pushes the result to the fork, builds again and starts the new AppImage. A pack is only to be prepared again
+# when the new shader ABI differs from the old one (the host plays another version's library of its own ABI)
+update() {
+  Z() { zenity --title="Update Asterwake" --width=560 "$@" 2>/dev/null; }
+  BS="$APPDIR/usr/share/asterwake/build-source"; [ -f "$CONF/build-source" ] && BS="$CONF/build-source"
+  R=$(awk '$1=="repo"{sub(/^repo /,""); print; exit}' "$BS" 2>/dev/null)
+  [ -n "$R" ] && [ -d "$R/.git" ] && [ -x "$R/linux/appimage/odin-build-appimage.sh" ] ||
+    { Z --error --text="This AppImage was not built on this device, so it cannot update itself.\n(It needs the source checkout named in usr/share/asterwake/build-source or ~/.config/asterwake/build-source.)"; return; }
+  if pgrep -f "[u]sr/bin/nxhost_" >/dev/null; then Z --error --text="A game is running. Close it first."; return; fi
+  if pgrep -f "[s]cripts/pack_android.py" >/dev/null; then Z --error --text="A game is being prepared. Wait until it is done."; return; fi
+  ULOG="${XDG_DATA_HOME:-$HOME/.local/share}/asterwake/update.log"; mkdir -p "${ULOG%/*}"; : > "$ULOG"
+  g() { git -C "$R" "$@" >>"$ULOG" 2>&1; }
+  [ -z "$(git -C "$R" status --porcelain --untracked-files=no 2>/dev/null)" ] ||
+    { Z --error --text="The source checkout ($(tilde "$R")) has uncommitted changes: commit or discard them first, then update."; return; }
+  ( g fetch upstream; g fetch origin ) | Z --progress --pulsate --auto-close --no-cancel --text="Looking for updates..."
+  git -C "$R" rev-parse -q --verify upstream/main >/dev/null || { Z --error --text="Could not reach the source (no connection?). Details: $(tilde "$ULOG")"; return; }
+  nu=$(git -C "$R" rev-list --count HEAD..upstream/main); nf=$(git -C "$R" rev-list --count HEAD..origin/main 2>/dev/null || echo 0)
+  if [ "$nu" = 0 ] && [ "$nf" = 0 ]; then
+    Z --question --ok-label="Build anyway" --cancel-label=Close --text="Asterwake is up to date ($(git -C "$R" describe --tags --always)).\nNothing new upstream." || return
+  else
+    news=$(git -C "$R" log --format='- %s' HEAD..upstream/main | head -15 | sed 's/[&<>]/ /g')
+    Z --question --ok-label=Update --text="New: $nu change(s) upstream$([ "$nf" != 0 ] && echo ", $nf in your fork").\n\n$news$([ "$nu" -gt 15 ] && echo "\n...")\n\nUpdate now? It builds Asterwake again (a few minutes)." || return
+    [ "$nf" = 0 ] || g merge --ff-only origin/main || { Z --error --text="Your fork and this checkout went different ways: merge them by hand. Details: $(tilde "$ULOG")"; return; }
+    if [ "$nu" != 0 ] && ! g merge --no-edit upstream/main; then
+      g merge --abort; Z --error --text="Upstream's changes conflict with this fork's own: nothing was changed. They have to be merged by hand (git merge upstream/main in $(tilde "$R")).\nDetails: $(tilde "$ULOG")"; return
+    fi
+    g push origin HEAD:main || note "update: push to the fork failed (kept locally)"
+  fi
+  old_abi=$(awk '$1=="abi"{print $2}' "$APPDIR/usr/share/asterwake/source")
+  ( "$R/linux/appimage/odin-build-appimage.sh" >>"$ULOG" 2>&1; echo $? > "$ULOG.rc" ) | Z --progress --pulsate --auto-close --no-cancel --text="Building Asterwake $(git -C "$R" describe --tags --always)..."
+  [ "$(cat "$ULOG.rc" 2>/dev/null)" = 0 ] || { Z --error --text="The build failed: the AppImage was not changed.\n\n$(tail -6 "$ULOG" | sed 's/[&<>]/ /g')"; return; }
+  NEW="$HOME/Games/Asterwake-aarch64.AppImage"
+  new_abi=$(sed -n 's/^#define DMSH_VK_ABI "\([0-9a-f]*\)".*/\1/p' "$R/dm/gfx/nvn/dmsh_chain_vk.h")
+  msg="Asterwake is updated to $(git -C "$R" describe --tags --always)."
+  [ -n "$old_abi" ] && [ "$new_abi" != "$old_abi" ] && msg="$msg\n\nThe shader format changed: Prepare each game again before playing it."
+  Z --info --text="$msg\nIt starts again now."
+  note "update: $(git -C "$R" describe --tags --always), abi $old_abi -> $new_abi"
+  exec "$NEW"; }
 # The picker: a list of the packs found, "Add a pack folder", "Settings"; the choice starts that pack in this same process
 pick() {
   while :; do
@@ -195,7 +236,8 @@ pick() {
           { cat; printf '%s\n' "+prepare" "Prepare a game from its game file (.nup)..." "" "" "" \
                                  "+add" "Add a pack folder from somewhere else..." "" "" "" \
                                  "+steam" "Add the prepared games to Steam (for Game Mode)..." "" "" "" \
-                                 "+settings" "Settings (opens settings.env)" "" "" ""; } |
+                                 "+settings" "Settings (opens settings.env)" "" "" "" \
+                                 "+update" "Update Asterwake..." "" "" ""; } |
           zenity --list --title=Asterwake --width=1500 --height=440 \
                  --text="Choose a game. A game needs a pack (prepared once, from its game file) and its game file (.nup).\nPacks are looked for in ~/Games and on SD cards; game files beside the pack or in ~/Games." \
                  --column=key --column=Game --column="Title ID" --column="Pack" --column="Game file" --hide-column=1 --print-column=1 2>/dev/null) || exit 0
@@ -205,6 +247,7 @@ pick() {
             if [ -f "$d/pack.tsv" ]; then mkdir -p "$CONF"; echo "$d" >> "$CONF/games.list"
             else zenity --error --title=Asterwake --width=480 --text="$d has no pack.tsv: choose the folder of a pack prepared by Asterwake on Android." 2>/dev/null; fi ;;
       +prepare) prepare ;;
+      +update) update ;;
       +steam) out=$(steam_entries 2>&1); rc=$?
               if [ $rc = 3 ] && zenity --title=Asterwake --width=520 --question --text="Steam has to close for a moment to add the games (it starts again by itself). Close Steam now?" 2>/dev/null; then
                 out=$(steam_entries --close-steam 2>&1); rc=$?; fi
@@ -271,6 +314,7 @@ case "$1" in
   --steam) shift; steam_entries "$@"; exit $? ;;
   --write-settings) write_settings; exit 0 ;;
   --list) ids; exit 0 ;;
+  --update) [ $GUI = 1 ] || { echo "--update needs a desktop (zenity); from a terminal: linux/appimage/odin-build-appimage.sh in the source checkout"; exit 2; }; update; exit 0 ;;
   --selftest) id=${2:-$(ids | head -1)}; [ -x "$BIN/nxhost_$id" ] || die "no host for $id here"; exec "$BIN/nxhost_$id" --vk-selftest 60 ;;
 esac
 

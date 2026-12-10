@@ -73,6 +73,8 @@ echo "== Prepare will download $SU at $SC"
 printf 'commit %s\nurl %s\nversion %s\nchain %s\nabi %s\n' "$SC" "$SU" "$VER" \
   "$(sed -n 's/^#define DMSH_VK_CHAIN "\([0-9a-f]*\)".*/\1/p' "$ROOT/dm/gfx/nvn/dmsh_chain_vk.h")" \
   "$(sed -n 's/^#define DMSH_VK_ABI "\([0-9a-f]*\)".*/\1/p' "$ROOT/dm/gfx/nvn/dmsh_chain_vk.h")" > "$APPDIR/usr/share/asterwake/source"
+# the checkout and toolbox this image is built from, for the launcher's "Update Asterwake..." (AppRun update): a local path, written at build time only
+printf 'repo %s\ntoolbox %s\n' "$ROOT" "${NX_TOOLBOX:-asterwake}" > "$APPDIR/usr/share/asterwake/build-source"
 cp "$ROOT/dm/gfx/vk_android/vka_known_transitions.tsv" "$APPDIR/usr/share/asterwake/known_transitions.tsv"
 cp "$HERE/launcher.py" "$HERE/steam_shortcut.py" "$APPDIR/usr/share/asterwake/"
 F="$APPDIR/usr/share/asterwake/fonts"; mkdir -p "$F"

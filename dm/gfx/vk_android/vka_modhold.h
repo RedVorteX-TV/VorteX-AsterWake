@@ -3,7 +3,8 @@
 // 64 KiB a memory map of its own), and a pipeline needs it only while vkCreate*Pipelines runs. Kept for the shader's life, as they were until 2026-11-21, they grew with
 // every pipeline a game had ever drawn: Kirby Air Riders' prewarm of 7,120 recorded pipelines left 10,819 such blocks, 3,283 MiB, and the start ran the phone out of
 // memory (docs/reference/memory.md "Shader modules kept after their pipelines").
-// A build pins its shaders before it fetches a module and unpins them when the driver has returned; the last unpin gives every module of the shader back. A module
+// A build pins its shaders before it fetches a module and unpins them when the driver has returned; the last unpin gives the slotted modules back. GPL parts key on
+// the module's content (vka_modmap.h), so the same part can be used after the module is given back. A module
 // that a rewrite made (retyped inputs, outputs, textures, a geometry link) has a slot that remembers it was made, so a question that needs no module (is this output
 // retyped? can these textures be retyped?) is answered without making it again, and the next build makes it again from the library's words.
 #ifndef VKA_MODHOLD_H
@@ -20,11 +21,11 @@ typedef struct { VKA_MH_T mod; uint8_t gone; } vka_mh;
 static inline int vka_mh_get(const vka_mh *m, VKA_MH_T *out) { *out = m->mod; return m->mod || !m->gone; }
 // 1 = a module of the slot's own exists or existed (what vka_mh_get's handle used to say, without a module)
 static inline int vka_mh_has(const vka_mh *m) { return m->mod || m->gone; }
-// The caller's module (0: it could not be made) into the slot, the lock held. Returns the slot's module; *drop is the caller's when another thread's was there
-// first (the caller destroys it: no pipeline was made from it). A slot whose remake failed answers "none" from then on
+// The caller's newly made module (0: it could not be made) into the slot, the lock held. Returns the slot's module; *drop is the caller's when another thread's was
+// there first (destroy the extra creation even when the driver returned the same handle). A slot whose remake failed answers "none" from then on
 static inline VKA_MH_T vka_mh_put(vka_mh *m, VKA_MH_T made, VKA_MH_T *drop) {
+    if (m->mod) { *drop = made; return m->mod; }
     *drop = 0;
-    if (m->mod) { if (made != m->mod) *drop = made; return m->mod; }
     m->mod = made; m->gone = 0;
     return made;
 }

@@ -83,6 +83,8 @@ int main(int argc, char **argv) {
     GUEST_PREPARE
     capture_layout();
     assert(observed == 1 + bindless + feedback && vka_compute_cache_id(&accepted) == offline);
+    g_pc_persisted = 0;
+    assert(vka_compute_cache_id(&accepted) == offline && !accepted);
     printf("%llu\n", (unsigned long long)offline);
 }
 '''

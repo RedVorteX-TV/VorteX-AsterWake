@@ -1,0 +1,102 @@
+diff --git a/src/vulkan/runtime/vk_pipeline_cache.c b/src/vulkan/runtime/vk_pipeline_cache.c
+index 225ba3a..495c03d 100644
+--- a/src/vulkan/runtime/vk_pipeline_cache.c
++++ b/src/vulkan/runtime/vk_pipeline_cache.c
+@@ -560,6 +560,45 @@ find_type_for_ops(const struct vk_physical_device *pdevice,
+    return -1;
+ }
+ 
++/* A request a host may chain to VkPipelineCacheCreateInfo (a private structure: its sType lies outside every registered range). The host promises that the
++ * initial data stays mapped and unchanged for as long as any object made from it lives (in practice the process). Each entry is then kept as a raw object
++ * that points into that data, and it is deserialized (for Turnip: the shader made and uploaded to the GPU) only when a pipeline looks it up, so entries no
++ * pipeline uses cost neither CPU nor GPU memory. Eager loading made and uploaded every entry: a 593 MB cache took 685 MiB of malloc, 252 MiB of it entries
++ * that no pipeline of the run used. honoured is set to 1, so the host knows the data must stay mapped.
++ */
++#define VK_PIPELINE_CACHE_REF_INITIAL_DATA_STYPE ((VkStructureType)0x41575043)
++struct vk_pipeline_cache_ref_initial_data {
++   VkStructureType sType;
++   const void *pNext;
++   uint32_t requested;
++   uint32_t honoured;
++};
++
++/* A raw object over data the cache does not own (the host's mapping above): only the key is copied */
++static struct vk_raw_data_cache_object *
++vk_raw_data_cache_object_create_ref(struct vk_device *device,
++                                    const void *key_data, size_t key_size,
++                                    const void *data, size_t data_size)
++{
++   VK_MULTIALLOC(ma);
++   VK_MULTIALLOC_DECL(&ma, struct vk_raw_data_cache_object, data_obj, 1);
++   VK_MULTIALLOC_DECL_SIZE(&ma, char, obj_key_data, key_size);
++
++   if (!vk_multialloc_alloc(&ma, &device->alloc,
++                            VK_SYSTEM_ALLOCATION_SCOPE_DEVICE))
++      return NULL;
++
++   vk_pipeline_cache_object_init(device, &data_obj->base,
++                                 &vk_raw_data_cache_object_ops,
++                                 obj_key_data, key_size);
++   data_obj->data = data;
++   data_obj->data_size = data_size;
++
++   memcpy(obj_key_data, key_data, key_size);
++
++   return data_obj;
++}
++
+ static const struct vk_pipeline_cache_object_ops *
+ find_ops_for_type(const struct vk_physical_device *pdevice,
+                   int32_t type)
+@@ -575,7 +614,7 @@ find_ops_for_type(const struct vk_physical_device *pdevice,
+ 
+ static void
+ vk_pipeline_cache_load(struct vk_pipeline_cache *cache,
+-                       const void *data, size_t size)
++                       const void *data, size_t size, bool by_ref)
+ {
+    struct blob_reader blob;
+    blob_reader_init(&blob, data, size);
+@@ -599,12 +638,19 @@ vk_pipeline_cache_load(struct vk_pipeline_cache *cache,
+       if (blob.overrun)
+          break;
+ 
+-      const struct vk_pipeline_cache_object_ops *ops =
+-         find_ops_for_type(cache->base.device->physical, type);
++      struct vk_pipeline_cache_object *object;
++      if (by_ref) {
++         struct vk_raw_data_cache_object *raw =
++            vk_raw_data_cache_object_create_ref(cache->base.device, key_data,
++                                                key_size, data, data_size);
++         object = raw ? vk_pipeline_cache_insert_object(cache, &raw->base) : NULL;
++      } else {
++         const struct vk_pipeline_cache_object_ops *ops =
++            find_ops_for_type(cache->base.device->physical, type);
+ 
+-      struct vk_pipeline_cache_object *object =
+-         vk_pipeline_cache_create_and_insert_object(cache, key_data, key_size,
+-                                                    data, data_size, ops);
++         object = vk_pipeline_cache_create_and_insert_object(cache, key_data, key_size,
++                                                             data, data_size, ops);
++      }
+ 
+       if (object == NULL) {
+          vk_pipeline_cache_log(cache, "Failed to load pipeline cache object");
+@@ -665,8 +711,16 @@ vk_pipeline_cache_create(struct vk_device *device,
+    }
+ 
+    if (cache->object_cache && pCreateInfo->initialDataSize > 0) {
++      struct vk_pipeline_cache_ref_initial_data *ref = NULL;
++      for (const VkBaseInStructure *s = pCreateInfo->pNext; s; s = s->pNext) {
++         if (s->sType == VK_PIPELINE_CACHE_REF_INITIAL_DATA_STYPE)
++            ref = (struct vk_pipeline_cache_ref_initial_data *)s;
++      }
++      bool by_ref = ref && ref->requested && !cache->weak_ref;
+       vk_pipeline_cache_load(cache, pCreateInfo->pInitialData,
+-                             pCreateInfo->initialDataSize);
++                             pCreateInfo->initialDataSize, by_ref);
++      if (by_ref)
++         ref->honoured = 1;
+    }
+ 
+    return cache;

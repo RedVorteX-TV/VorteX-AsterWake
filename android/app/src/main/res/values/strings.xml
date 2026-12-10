@@ -128,7 +128,7 @@
     <string name="home_added_to_name">Added to %1$s</string>
     <string name="home_companion_added">%1$s stays a file of its own beside the game, as its update and DLC. The game plays the version it is prepared for until you prepare it again: that builds the newest version’s code and reuses the shaders already translated. Saves stay.</string>
     <string name="thor_driver_stock">Turnip 944ddb8 · stock Mesa</string>
-    <string name="thor_driver_oq">Turnip 944ddb8 · Asterwake, no query waits (risky)</string>
+    <string name="thor_driver_oq">Turnip 944ddb8 · Asterwake, no query waits</string>
     <string name="thor_driver_sparse">Turnip 944ddb8 · Asterwake, sparse textures (test)</string>
     <string name="home_lossless_dll_installed">Lossless.dll installed</string>
     <string name="home_more">More</string>
@@ -398,9 +398,6 @@
     <string name="game_position_this_screen">Position (this screen)</string>
     <string name="game_press_l_r">Press L + R</string>
     <string name="game_ram_saver">RAM saver</string>
-    <string name="game_ram_saver_strong">RAM saver: Strong</string>
-    <string name="game_ram_saver_strong_off">Same as RAM saver</string>
-    <string name="game_ram_saver_strong_on">Even less RAM: the two finest texture levels left out (a texture keeps a sixteenth), a texture cache of a sixth of RAM, one background pipeline at a time. Includes RAM saver; frame generation is not turned on for you</string>
     <string name="game_recommended_for_this_phone">Recommended for this phone</string>
     <string name="game_remove_picked">Remove picked…</string>
     <string name="game_remove_ticked">Remove ticked</string>
@@ -428,8 +425,12 @@
     <string name="game_stop_the_game_2">Stop the game?</string>
     <string name="game_switch_2_edition">Switch 2 Edition</string>
     <string name="game_target_frame_rate">Target frame rate</string>
-    <string name="game_texture_data_in_a_file">Texture data in a file (needs GBs free), a smaller texture cache, close-up textures a little softer</string>
-    <string name="game_texture_data_in_compressed_ram">Texture data in compressed RAM</string>
+    <string name="game_texture_data_in_a_file">Keeps the game under about 70 % of the phone\'s RAM (about 8 GB on a 12 GB phone, 5 GB on an 8 GB one): a smaller texture cache, more texture uploads, one background pipeline at a time</string>
+    <string name="game_texture_data_in_compressed_ram">Texture cache as large as free RAM allows</string>
+    <string name="game_texture_detail">Texture detail</string>
+    <string name="game_texture_full">Full</string>
+    <string name="game_texture_softest">Softest</string>
+    <string name="game_texture_detail_note">Softer leaves out the finest level of large textures: fewer hitches when new areas load, slightly softer up close. Full keeps every level, Softest leaves out two</string>
     <string name="game_the_game_ends_unsaved_progress">The game ends; unsaved progress is lost. The log stays for Share log.</string>
     <string name="game_the_game_s_own">The game\'s own</string>
     <string name="game_the_game_will_follow_global">The game will follow global settings. Extra environment lines are kept.</string>

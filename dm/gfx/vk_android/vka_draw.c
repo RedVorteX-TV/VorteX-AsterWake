@@ -2334,7 +2334,7 @@ static vka_shader *inst_variant_make(vka_shader *s, uint32_t binding) {
     {   // made from the library's SPIR-V (vka_spv_instance)
         VkShaderModule m = vka_shader_inst_module(s, binding, 30);
         if (m && (v = calloc(1, sizeof *v))) {
-            *v = *s; memset(v->mods, 0, sizeof v->mods); v->mods[DMSH_VK_MOD_BASE] = m; v->own_mod = 1; v->pins = 0; v->vin = v->fout = NULL; v->gs_claim = VK_NULL_HANDLE; v->key = s->key ^ VKA_INST_KEY_XOR; v->inst_bind = binding + 1;
+            vka_shader_own_init(v, s, m); v->key = s->key ^ VKA_INST_KEY_XOR; v->inst_bind = binding + 1;
             static _Atomic int nm; if (atomic_fetch_add(&nm, 1) < 32) VLOG("instanced runs: variant of %016llx (binding %u) made", (unsigned long long)s->key, binding);
         } else if (m) vk.vkDestroyShaderModule(V.dev, m, NULL);
     }

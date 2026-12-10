@@ -106,6 +106,7 @@ static int rk_load(void) {
 #undef ROT_LOAD
     // The compiling calls through the replay's table: its wrappers compile with the host's FPCR on any thread, an inline present's on the game's included (vka_dev.c)
     if (vk.vkCreateShaderModule) rk.vkCreateShaderModule = vk.vkCreateShaderModule;
+    rk.vkDestroyShaderModule = vk.vkDestroyShaderModule;   // pair with the create hook (module IDs, pool-read twins and counts)
     if (vk.vkCreateGraphicsPipelines) rk.vkCreateGraphicsPipelines = vk.vkCreateGraphicsPipelines;
     return ok = 1;
 }

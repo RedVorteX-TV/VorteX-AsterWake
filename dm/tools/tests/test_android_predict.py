@@ -108,6 +108,7 @@ class Predict(unittest.TestCase):
         pso, inc = ((VK / n).read_text() for n in ('vka_pso.c', 'vka_prediction.inc'))
         fixture = r"""
 #include "vka_predict.h"
+#include "vka_memu_spv.h"
 #include "vka_cachefile.h"
 #include <assert.h>
 #include <errno.h>
@@ -127,12 +128,13 @@ typedef int VkResult;
 #define VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO 17
 #define VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT 0x100
 typedef struct { int sType; const void *pNext; unsigned flags; size_t initialDataSize; const void *pInitialData; } VkPipelineCacheCreateInfo;
-typedef struct vka_shader { uint64_t key; } vka_shader;
+typedef struct { unsigned flags; int stage; } entry;
+typedef struct vka_shader { uint64_t key; const entry *e; int max_v, memu; } vka_shader;
 typedef struct { VkPipelineLayout layout; } vka_layout;
 static int vka_shader_is_variant(const vka_shader *s) { (void)s; return 0; }
-static int mb = 256;
-#define VKA_ENV(key, value) (!strcmp(key, "DM_VK_PREDICT_MB") ? mb : (value))
-#define VLOGQ(...) ((void)0)
+static int mb = 256, soa_on = 1;
+#define VKA_ENV(key, value) (!strcmp(key, "DM_VK_PREDICT_MB") ? mb : !strcmp(key, "DM_VK_MESH_EMU_SOA") ? soa_on : (value))
+#define VLOGQ(category, ...) do { if (0) printf(__VA_ARGS__); } while (0)
 #define VRED(...) ((void)0)
 static uint64_t now_ns(void) { return 0; }
 typedef struct { size_t n; uint8_t d[512]; } stub_cache;
@@ -143,7 +145,7 @@ static VkResult create_cache(VkDevice d, const VkPipelineCacheCreateInfo *ci, co
 }
 static void destroy_cache(VkDevice d, VkPipelineCache c, const void *a) { (void)d; (void)a; free(c); caches--; }
 static struct { VkResult (*vkCreatePipelineCache)(VkDevice, const VkPipelineCacheCreateInfo *, const void *, VkPipelineCache *); void (*vkDestroyPipelineCache)(VkDevice, VkPipelineCache, const void *); } vk = {create_cache, destroy_cache};
-static struct { VkDevice dev; struct { uint8_t pipelineCacheUUID[16]; } props; } V;
+static struct { VkDevice dev; struct { uint8_t pipelineCacheUUID[16]; struct { uint32_t maxDrawIndexedIndexValue; } limits; } props; } V;
 static uint64_t g_pc_lib = 77;
 static int g_pred_fresh;
 static char g_ps_path[1100];
@@ -155,6 +157,68 @@ static VkPipeline graphics_from_cache(VkPipelineCache c, unsigned flags, vka_sha
     (void)lay; fromcache++; made_flags = flags; stub_cache *s = c; uint8_t want[32]; blob_for(sh, k, want);
     return !refuse && s->n == 32 && !memcmp(s->d, want, 32) ? (VkPipeline)0x1234 : NULL;   // (FAIL_ON: compiles nothing, so another blob gives none)
 }
+// The stub driver's compute blob identifies both the shader module and the descriptor layout.
+enum { CS_FRAME, CS_ASYNC, CS_PREP, CS_PATHS, VK_ERROR_FEATURE_NOT_PRESENT = -1 };
+typedef struct { VkPipeline p; int result, fb; unsigned subgroup; uint64_t driver_ns; } cs_result;
+static int sync_builds, g_pred_on = 1;
+static uint64_t g_ncs_over, g_ncs, g_nfail;
+static stub_cache main_cache;
+static VkPipelineCache g_pc = &main_cache;
+static void pc_open(void) {}
+static void cs_measure(unsigned path, int fb, int result, uint64_t ns, int typed) {}
+static const char *cs_cache_status(int fb) { return "hit"; }
+static void vka_pso_save(int force) {}
+static cs_result cs_create(VkPipelineCache c, unsigned flags, vka_shader *cs, const vka_layout *lay, uint64_t u, uint64_t s, int track) {
+    uint64_t bytes[] = {cs->key, (uintptr_t)lay->layout}; stub_cache *cache = c;
+    assert(!u && !s);
+    if (track) { assert(c == g_pc && !flags); sync_builds++; }
+    if (!flags) { cache->n = sizeof bytes; memcpy(cache->d, bytes, sizeof bytes); }
+    else assert(flags == VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT);
+    return (cs_result){(!flags || !refuse) && cache->n == sizeof bytes && !memcmp(cache->d, bytes, sizeof bytes) ? (VkPipeline)1 : NULL};
+}
+static vkpr_decls g_decls;
+static _Atomic int g_pred_planned; static int g_prep_floor, zero, private_modules;
+static uint8_t *g_pred_buf, *g_pw_load; static size_t *g_pred_off, g_pw_load_len; static unsigned g_pred_n;
+enum { DMSH_VK_STAGE_MS = 7 };
+static const entry gl_entry = {1, 7}, task_entry = {1, 6};
+#define DMSH_VK_F_GL_DEPTH 1
+static vka_shader parents[] = {{0x6218f01c6a85975e, &gl_entry, 4}, {0x989ed4ce491746ca, &gl_entry, 32}, {33, &task_entry, 1}, {44, &gl_entry, 32}};
+static vka_shader *vka_shader_by_key(uint64_t key) {
+    for (size_t i = 0; i < sizeof parents / sizeof parents[0]; i++) if (parents[i].key == key) return &parents[i];
+    return NULL;
+}
+static int vka_predict_stage(uint64_t key) { vka_shader *s = vka_shader_by_key(key); return s ? s->e->stage : -1; }
+struct vka_lyh;
+static int borrows;
+static vka_shader *vka_memu_parent_open(uint64_t key, struct vka_lyh **held) { *held = NULL; borrows++; return vka_shader_by_key(key); }
+static void vka_memu_parent_close(vka_shader *s, struct vka_lyh *held) { borrows--; }
+typedef struct { int state; vka_memu_layout L; } vka_memu_sh;
+static void memu_describe(vka_shader *s, vka_memu_sh *d, char *err, size_t n) {
+    d->state = 1; d->L = (vka_memu_layout){.task = s->e->stage == 6, .indexed = 1, .vw = 4, .max_v = s->max_v};
+}
+static void arena_limits(uint32_t *start, uint32_t *end) { *start = 16; *end = 128; }
+static int vka_depth_zero(void) { return zero; }
+static int pred_live(void) { return 1; }
+static void vka_shader_trial(int on) {}
+static int prep_low_memory(uint64_t av) { return 0; }
+static uint64_t mem_avail_mb(void) { return 4096; }
+static int cs_shared_over(const vka_shader *s) { return 0; }
+static int layout_slow(vka_shader *const sh[VKA_NSTAGE], int compute, vka_layout *lay, int keep_fail) {
+    assert(compute && !keep_fail && sh[5]); lay->layout = (void *)1; return 1;
+}
+static pthread_mutex_t g_pw_mu = PTHREAD_MUTEX_INITIALIZER;
+typedef struct { struct { uint64_t hash; } cost; } pw_entry;
+static pw_entry recorded;
+static pw_entry *pw_slot(uint64_t h) { return h == recorded.cost.hash ? &recorded : NULL; }
+"""
+        fixture += section((VK / 'vka_memu.h').read_text(), '#define VKA_MEMU_KEY_CS', 'vka_memu_sh *vka_memu_of')
+        fixture += section((VK / 'vka_memu.c').read_text(), 'unsigned vka_memu_orders(', 'int vka_memu_arena(')
+        fixture += section(inc, 'enum { PRED_MESH_MAX', "// The prediction store's index")
+        fixture += r"""
+static vka_shader *vka_memu_trial_cs(vka_shader *s, int form) {
+    private_modules++; vka_shader *v = malloc(sizeof *v); *v = *s; v->key ^= vka_memu_tag(form); return v;
+}
+static void vka_memu_free_cs(vka_shader *s) { private_modules--; free(s); }
 """
         fixture += section(pso, 'typedef struct gval {', '\n') + '\n'
         fixture += section(pso, 'typedef struct { vka_shader *sh[VKA_NSTAGE]; VkPipelineLayout layout; vka_gkey k; } gkey_full;', '\n') + '\n'
@@ -170,7 +234,11 @@ static void pw_note(int kind, vka_shader *const sh[5], const void *kb, uint32_t 
 """
         fixture += section(inc, "// The prediction store's index", 'int vka_predict_on(void)')
         fixture += section(inc, '// The store at a start (pred_files_load)', '// Once (pred_files_load_once')
+        fixture += section(inc, 'static int pred_append(', 'static int pred_plan(void)')
+        fixture += section(inc, 'static VkPipeline pred_mesh_build(', '// Recipe i of the plan')
         fixture += inc[inc.index('// ---------- Play: a map miss made from the store'):]
+        fixture += section(pso, 'static void pw_note_cs(', '// The records of one list')
+        fixture += section(pso[pso.index('// A new compute entry g'):], 'static void cs_build(', 'VkPipeline vka_cs_pipeline(')
         fixture += r"""
 static vka_gkey key(int n) { vka_gkey k; memset(&k, 0, sizeof k); k.ncolor = 1; k.samples = 1; k.cfmt[0] = 37 + n; return k; }
 static const size_t LEN = offsetof(gkey_full, k) + sizeof(vka_gkey);
@@ -229,6 +297,46 @@ int main(int argc, char **argv) {
     V.props.pipelineCacheUUID[0] = 2; reopen(); assert(atomic_load(&g_ps_n) == 0 && size() == sizeof(vkps_hdr));
     put(A, &k0, 1); reopen(); assert(atomic_load(&g_ps_n) == 1);
     g_pred_fresh = 1; reopen(); assert(atomic_load(&g_ps_n) == 0 && size() == sizeof(vkps_hdr));
+    g_pred_fresh = 0;
+    V.props.limits.maxDrawIndexedIndexValue = 1024; assert(vka_memu_orders(&parents[0]) == 2);
+    V.props.limits.maxDrawIndexedIndexValue = 100; assert(vka_memu_orders(&parents[0]) == 3);
+    soa_on = 0; assert(vka_memu_orders(&parents[0]) == 1); soa_on = 1;
+    // Two declarations share a mesh, the second mesh is vertex-major only, and the task has one form.
+    vkpr_declare(&g_decls, (uint64_t[5]){11, parents[0].key, 33});
+    vkpr_declare(&g_decls, (uint64_t[5]){parents[0].key, 22});
+    vkpr_declare(&g_decls, (uint64_t[5]){parents[1].key, 44});
+    pwrec prior = mesh_recipe(parents[3].key ^ vka_memu_tag(1));
+    g_pw_load = (uint8_t *)&prior; g_pw_load_len = sizeof prior; recorded.cost.hash = vka_pw_hash(&prior, NULL);
+    uint8_t plan[8 * sizeof(pwrec)]; size_t offs[8], len = 0;
+    g_pred_buf = plan; g_pred_off = offs;
+    pred_mesh_plan(3, &len);
+    uint64_t want[] = {0x2f5dbd49728af531, 33 ^ VKA_MEMU_KEY_CS, 0xd5db999b511824a5, 0x2f5dbd49728af531 ^ VKA_MEMU_KEY_SOA};
+    assert(g_mesh_n == 4 && g_pred_n == 4 && g_mesh_skip == 1 && len == sizeof(pwrec) * 4);
+    for (unsigned i = 0; i < g_mesh_n; i++) {
+        pwrec r; memcpy(&r, plan + offs[i], sizeof r);
+        assert(r.kind == VKA_PW_CS && !r.klen && r.key[0] == want[i]);
+        stub_cache c = {0};
+        assert(pred_mesh_build(r.key[0], g_mesh_form[i], &c) && !private_modules && !borrows);
+        assert(ps_append((uint8_t *)&r, sizeof r, c.d, c.n) == 1);
+    }
+    reopen(); g_pred_planned = 1;
+    vka_layout lay = {(void *)1};
+    for (unsigned i = 0; i < g_mesh_n; i++) {
+        vka_shader draw = {.key = want[i], .memu = i == 1 ? 3 : 1}; g = (gval){.busy = 1};
+        cs_build(&g, &draw, &lay, 0, 0, 0, 0);
+        assert(g.p && !g.busy && !caches && !sync_builds);
+        assert(noted_r.kind == VKA_PW_CS && noted_r.key[0] == want[i] && !noted_klen);
+    }
+    refuse = 1;
+    vka_shader miss = {.key = want[0], .memu = 1}; g = (gval){.busy = 1};
+    cs_build(&g, &miss, &lay, 0, 0, 0, 0);
+    assert(g.p && !g.busy && !caches && sync_builds == 1);
+    miss.key = 77; g = (gval){.busy = 1};
+    cs_build(&g, &miss, &lay, 0, 0, 0, 0); assert(g.p && !g.busy && sync_builds == 2);
+    g_mesh_n = g_mesh_skip = g_pred_n = len = 0;
+    pred_mesh_plan(3, &len); assert(!g_mesh_n && g_mesh_skip == 5);
+    zero = 1; pred_mesh_plan(3, &len); assert(g_mesh_n == 4 && !vka_memu_tag_gl(g_mesh_form[0]));
+    puts("mesh compute: both reported keys, one task and one alternate order loaded; refused and absent blobs built synchronously");
     return 0;
 }
 """
@@ -345,7 +453,7 @@ static shent *sh_find(uint64_t key, const vka_shlib *tag, uint64_t ch) { for (in
 static void sh_put(uint64_t key, const vka_shlib *tag, uint64_t ch, vka_shader *s) { table[ntable++] = (shent){key, s, tag, ch}; }
 static void vka_shlib_close(vka_shlib *l) { (void)l; }
 static int next_bad;
-static vka_shader *make_new(const vka_shlib *L, uint64_t key) { (void)L; vka_shader *s = calloc(1, sizeof *s); s->key = key; s->bad = next_bad; return s; }
+static vka_shader *make_new(const vka_shlib *L, uint64_t key, int private_parent) { (void)L; vka_shader *s = calloc(1, sizeof *s); s->key = key; s->bad = next_bad; return s; }
 """
         fixture += section(shc, 'static _Thread_local int g_trial, g_trial_bad;', '\n') + '\n'
         fixture += section(shc, 'void vka_shader_trial(int on)', '// A shader of the run-time layer LY')
@@ -515,6 +623,7 @@ static int vka_layout_of(vka_shader *const sh[VKA_NSTAGE], int compute, vka_layo
 static int vka_is_ndve_key(uint64_t k) { return k == 4; }   // one this renderer never makes
 static int gate_heavy(const vka_shader *a, const vka_shader *b) { (void)a; (void)b; return 0; }
 static void vka_pso_save(int force) { (void)force; }
+static unsigned g_pw_load_n;
 static int g_pred_on, planned, g_prep_guard = 1, g_prep_floor = 1024;
 static int low_mem, interrupted;
 static uint64_t mem_avail_mb(void) { return low_mem ? 512 : 4096; }
@@ -560,12 +669,13 @@ int main(int argc, char **argv) {
     if (!strcmp(mode, "fail")) fail_key = 6;
     if (!strcmp(mode, "stop")) stop_key = 3;
     prep_arm(); g_prep_decided = 1;
+    g_pw_load_n = 1; g_pw_target = strcmp(mode, "filtered") != 0;   // RAM saver can defer every recipe
     g_pred_on = 1; hold_plan();   // the hold's start: its whole count before anything is built
     assert(atomic_load(&g_hold_planned) && atomic_load(&g_hc_total) == 4 && planned == 1 && !built);
     hold_compute();
     printf("%s: %d built, %u of %u checked\n", mode, built, atomic_load(&g_hc_checked), atomic_load(&g_hc_total));
     assert(atomic_load(&g_hc_total) == 4 && g_gate.busy == 0 && !atomic_load(&g_pred_busy));
-    if (!strcmp(mode, "all")) assert(built == 3 && has("1 1234567890abcdef 4 4 1\n") && atomic_load(&g_prep));   // NDVE skipped, the rest made; the hold goes on
+    if (!strcmp(mode, "all") || !strcmp(mode, "filtered")) assert(built == 3 && has("1 1234567890abcdef 4 4 1\n") && atomic_load(&g_prep));   // NDVE skipped, the rest made
     else if (low_mem) assert(!built && !has("1 1234567890abcdef 4 4 1\n"));
     else if (interrupted) assert(built == 2 && has(NULL));
     else if (!strcmp(mode, "fail")) assert(built == 3 && has(NULL));
@@ -577,7 +687,7 @@ int main(int argc, char **argv) {
             exe = Path(td) / 'compute'
             subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wno-unused-function', '-Wno-unused-variable', '-fsanitize=address,undefined', '-I', VK, '-x', 'c', '-', '-pthread', '-o', exe],
                            input=fixture, text=True, check=True)
-            for mode in ('list', 'all', 'fail', 'stop', 'lowmem', 'interrupted'):
+            for mode in ('list', 'all', 'filtered', 'fail', 'stop', 'lowmem', 'interrupted'):
                 subprocess.run([exe, mode, Path(td) / (mode + '.progress')], check=True)
 
 if __name__ == '__main__':

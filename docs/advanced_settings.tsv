@@ -634,6 +634,7 @@ DM_VK_GUEST_FPCR	developer	Diagnostics			text			both
 DM_VK_GW_HOSTWRITE	developer	Diagnostics			text			both							
 DM_VK_GW_HOSTWRITE_LOG	developer	Diagnostics			text			both							
 DM_VK_GW_SORT_KEEP	developer	Graphics			text			both							
+DM_VK_HALF_BCAST	developer	Graphics			text		1 (task and mesh shaders) with Turnip, 0 with other drivers	both							
 DM_VK_HANG_EXIT	developer	Graphics			text			both							
 DM_VK_HANG_S	developer	Graphics			text			both							
 DM_VK_HOOKDIR	developer	Diagnostics			text			both							
@@ -642,15 +643,19 @@ DM_VK_I64_PTR	developer	Graphics			text		1 where the device reports no shaderInt
 DM_VK_ID_LOG	developer	Diagnostics			text			both							
 DM_VK_ID_LOG_N	developer	Diagnostics			text			both							
 DM_VK_IMGMEM	developer	Memory			text			both							
+DM_VK_IMGMEM_BLOCK_MB	developer	Memory			text			both							
+DM_VK_IMGMEM_FIT	developer	Memory			text			both							
 DM_VK_IMG_AGE	developer	Memory			text			both							
 DM_VK_IMG_DEFICIT	developer	Memory			text			both							
 DM_VK_IMG_DIAG	developer	Diagnostics			text			both							
+DM_VK_IMG_DRAIN_MB	developer	Memory			text			both							
 DM_VK_IMG_FB_AVAIL	developer	Memory			text			both							
 DM_VK_IMG_GPU_AVAIL_MB	developer	Memory			text			both							
 DM_VK_IMG_GPU_REDRAWN	developer	Memory			text			both							
 DM_VK_IMG_HOLD	developer	Memory			text			both							
 DM_VK_IMG_KEEP_FRAMES	developer	Memory			text			both							
 DM_VK_IMG_LIMIT_MB	advanced	Memory	Texture cache limit	the game is killed for memory (lower it) or textures keep reloading (raise it)	number	512..8192 MiB|1024,2048,3072,4096	Measured from free memory	both	Too high a limit lets Android kill the game.						
+DM_VK_IMG_MOVE_MB	developer	Memory			text			both							
 DM_VK_IMG_PARK	advanced	Performance	Reuse freed textures	the game stutters as it streams new areas (textures are made again instead of reused)	toggle	Off=0;On=30	Off; Ocarina of Time's profile recommends it on the Adreno 740 (Game settings)	both	Measured on Ocarina of Time only.				stutter;slow;fps		
 DM_VK_IMG_PARK_DRAWN_ONCE	developer	Memory			text			both							
 DM_VK_IMG_PSI	advanced	Memory	Memory pressure guard	textures reload and stutter although the phone has free memory (Off gives the older behaviour)	toggle	Off=0;On=1	On: the texture cache shrinks when Android stalls on memory	both							
@@ -802,6 +807,7 @@ DM_VK_PREWARM_KEEP	developer	Graphics			text			both
 DM_VK_PREWARM_MAX	developer	Graphics			text			both							
 DM_VK_PREWARM_MEM_MB	developer	Memory			text			both							
 DM_VK_PREWARM_OVERLAP	developer	Graphics			text			both							
+DM_VK_PREWARM_PICK	developer	Graphics			text			both							
 DM_VK_PREWARM_SEED	developer	Graphics			text			both							
 DM_VK_PREWARM_WHY	developer	Diagnostics			text			both							
 DM_VK_PROF	developer	Diagnostics			text			both							
@@ -822,7 +828,11 @@ DM_VK_PUSH_DEDUP	developer	Graphics			text			both
 DM_VK_PUSH_DELTA	developer	Diagnostics			text			both							
 DM_VK_QS_TRACE	developer	Diagnostics			text			both							
 DM_VK_QUAD_IND	developer	Graphics			text			both							
+DM_VK_RAM_BUDGET_MB	developer	Memory			text			both							
 DM_VK_RAM_SAVER	developer	Memory			text			both							
+DM_VK_RAM_SAVER_KEEP_FRAMES	developer	Memory			text			both							
+DM_VK_RAM_SAVER_PREWARM_MS	developer	Memory			text			both							
+DM_VK_RAM_SAVER_PREWARM_PCT	developer	Memory			text			both							
 DM_VK_RANGE_WATCH	developer	Diagnostics			text			both							
 DM_VK_RANGE_WATCH_FRAMES	developer	Diagnostics			text			both							
 DM_VK_RANGE_WATCH_FROM	developer	Diagnostics			text			both							
@@ -894,8 +904,8 @@ DM_VK_TEX_PEEK_LINES	developer	Diagnostics			text			both
 DM_VK_TEX_RELOAD	developer	Diagnostics			text			both							
 DM_VK_TEX_RETYPE	developer	Graphics			text			both							
 DM_VK_TEX_SCOPED	developer	Graphics			text			both							
-DM_VK_TEX_SOFT	advanced	Memory	Soft textures	the game runs out of memory; large textures lose their finest level and look a little softer	toggle	Off=0;On=1	The game's profile decides	game	Textures look slightly softer. Not measured on every game.				lmk-kill;killed;out of memory		
-DM_VK_TEX_SOFT_LEVELS	advanced	Memory	Soft texture levels	the game still runs out of memory with Soft textures on (more levels save more, textures get softer)	choice	1 level=1;2 levels=2;3 levels=3	1 level	game	Textures look softer with more levels.						
+DM_VK_TEX_SOFT	advanced	Memory	Soft textures	the game runs out of memory; large textures lose their finest level and look a little softer	toggle	Off=0;On=1	The game's profile decides (Texture detail: Softer for Ocarina of Time and Mario Kart World, Full elsewhere)	game	Textures look slightly softer. Not measured on every game.				lmk-kill;killed;out of memory		
+DM_VK_TEX_SOFT_LEVELS	advanced	Memory	Soft texture levels	the game still runs out of memory with Soft textures on (more levels save more, textures get softer)	choice	1 level=1;2 levels=2;3 levels=3	1 level (Texture detail Softer; Softest is 2)	game	Textures look softer with more levels.						
 DM_VK_TEX_SPV	internal	Diagnostics			text			both						test harness	
 DM_VK_TEX_STATS	developer	Diagnostics			text			both							
 DM_VK_TEX_STATS_DRAWS	developer	Diagnostics			text			both							

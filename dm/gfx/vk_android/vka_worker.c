@@ -193,7 +193,7 @@ static void qs_note_cb(void *c, int what, const qs_sub *s) {
 static int qs_run_cb(void *c, qs_sub *s) {
     (void)c;
     vka_rp_queue_activate(s->serial); vka_rp_set_queue_origin(s->origin_ll);
-    vka_gp_sub_frame(s->frame); vka_exec_sub_frame(s->frame); vka_rp_sub_cont(s->resumed || s->hi > 0); vka_rp_sub_begin();
+    vka_gp_sub_frame(s->frame); vka_exec_sub_frame(s->frame); vka_rp_sub_cont(s->resumed || s->hi > 0); vka_rp_next_fence(s->fence); vka_rp_sub_begin();
     int parked = 0;
     while (s->hi < s->nh) {
         int r = s->resumed ? vka_rp_resume(&s->cont, s->fence, &s->cont) : vka_rp_exec_pk(s->h[s->hi], s->fence, &s->cont);
@@ -336,7 +336,7 @@ static void *worker_main(void *arg) {
             qs_submit(&g_qs, q); qs_poll(&g_qs); qs_publish();
         } else if (j.kind == J_SUB) {
             vka_rp_queue_activate(j.serial); vka_rp_set_queue_origin(j.origin_ll);
-            vka_gp_sub_frame(j.frame); vka_exec_sub_frame(j.frame); vka_rp_sub_begin();
+            vka_gp_sub_frame(j.frame); vka_exec_sub_frame(j.frame); vka_rp_next_fence(j.fence); vka_rp_sub_begin();
             for (int i = 0; i < j.nh; i++) vka_rp_exec(j.h[i], j.fence);
             vka_rp_sub_commit(j.fence);
             free(j.h); free(j.ws);

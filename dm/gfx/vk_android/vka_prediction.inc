@@ -11,8 +11,8 @@
 // runs (a first Skip waits for those compiling, a second one or DM_VK_PREDICT_STOP_MS does not, and one that returns later is discarded and its shader never predicted again
 // on this driver: pred_enter, prep_end, pred_one); one build of a shader at a time (hw_hold, <cache>.pred.busy); a failed one leaves no trace in a shared map (layout_get
 // with keep_fail 0, the shader table through vka_shader_trial); the store stays under DM_VK_PREDICT_MB on disk (default 1024) and VKPR_MAX entries, and starts again when
-// its header (driver, library, key layout) does not match or the driver's cache started empty. Predicted: plain graphics recipes of this device's vertex input path. Not
-// predicted: compute (the library's compute pass or the import puts every base compute pipeline in the driver's cache), instanced, mesh, geometry, retyped-texture and
+// its header (driver, library, key layout) does not match or the driver's cache started empty. Predicted: derived mesh/task compute and plain graphics recipes. Not
+// predicted: base compute (covered by import), instanced, native mesh, geometry, retyped-texture and
 // transform-feedback recipes, shaders on either .unfinished list, and anything with classic render passes (DM_VK_CLASSIC_RP). Those with a shader on the .heavy list
 // (a build of it took DM_VK_PREWARM_HEAVY_MS before) are planned last and built DM_VK_PREDICT_HEAVY at once (pred_heavy_take): they are the worst stalls in play, and a
 // Skip loses only them
@@ -31,6 +31,11 @@ static _Atomic uint32_t g_pred_next, g_pred_in, g_pred_compiled, g_pred_dropped,
 enum { PRED_WHY_RESOLVE, PRED_WHY_LISTED, PRED_WHY_FAILED, PRED_WHY_STORE, PRED_NWHY };
 static _Atomic uint32_t g_pred_why_n[PRED_NWHY];
 static uint32_t g_decl_bundled;   // declarations the profile's list added (pred_files_load)
+enum { PRED_MESH_MAX = 512 };
+static uint8_t g_mesh_form[PRED_MESH_MAX];   // the first recipes in the plan. The tag recovers the parent from the stored compute key
+static unsigned g_mesh_n, g_mesh_skip;
+static _Atomic unsigned g_mesh_built;
+static _Atomic uint64_t g_mesh_bytes;
 // The prediction store's index (vka_predict.h): entries appended under g_ps_mu and published by g_ps_n (release), immutable after but for bad, so a lookup reads them without
 // the lock; the file open for reading and appending (g_ps_fd), its valid length (g_ps_end, under g_ps_mu)
 typedef struct { uint64_t h, off; uint32_t rlen, blen; _Atomic uint8_t bad; } psent;
@@ -222,7 +227,7 @@ static void pred_poke(uint64_t t) {
 }
 
 static int pred_live(void) { return atomic_load(&g_prep) && !atomic_load(&g_pred_stop) && !vka_hung(); }
-// Raw declared stage keys as a record's slots. Only literal library or layer stages; a program with a geometry, task or mesh stage is not predicted
+// Literal stage keys for recipe matching. pred_mesh_plan handles declarations with task or mesh stages.
 static int pred_program(const uint64_t raw[5], pwrec *p) {
     uint64_t stages[VKA_NSTAGE] = {0};
     for (int i = 0; i < 5 && raw[i]; i++) {
@@ -251,12 +256,87 @@ static int pred_kind_ok(const pwrec *r, const uint8_t *kb) {
 static int pred_append(const pwrec *r, const void *kb, size_t *len) {
     if (g_pred_n >= VKPR_MAX) return 0;
     g_pred_off[g_pred_n++] = *len;
-    memcpy(g_pred_buf + *len, r, sizeof *r); memset(g_pred_buf + *len + sizeof *r, 0, vka_pw_size(r) - sizeof *r); memcpy(g_pred_buf + *len + sizeof *r, kb, r->klen);
+    memcpy(g_pred_buf + *len, r, sizeof *r); memset(g_pred_buf + *len + sizeof *r, 0, vka_pw_size(r) - sizeof *r);
+    if (r->klen) memcpy(g_pred_buf + *len + sizeof *r, kb, r->klen);
     ((pwrec *)(g_pred_buf + *len))->bad = 0;
     *len += vka_pw_size(r);
     return 1;
 }
-// Once, when the hold starts (pred_plan_once from hold_plan, g_pred_mu): one guess per declared program no recorded recipe names and the store does not hold, at most VKPR_MAX
+static pwrec mesh_recipe(uint64_t key) { return (pwrec){.kind = VKA_PW_CS, .key = {key}}; }
+static void pred_mesh_append(uint64_t key, int form, size_t *len) {
+    pwrec r = mesh_recipe(key);
+    if (pred_append(&r, NULL, len)) g_mesh_form[g_mesh_n++] = (uint8_t)form;
+}
+static int mesh_recorded(uint64_t key) {
+    pwrec r = mesh_recipe(key);
+    uint64_t h = vka_pw_hash(&r, NULL);
+    pthread_mutex_lock(&g_pw_mu);
+    pw_entry *e = pw_slot(h ? h : 1);
+    int have = e && e->cost.hash;
+    pthread_mutex_unlock(&g_pw_mu);
+    return have;
+}
+// Count observed mesh orders even when the recorded parent belongs to another declaration.
+static int mesh_preferred_order(void) {
+    unsigned count[2] = {0};
+    for (size_t off = 0; off < g_pw_load_len && pred_live();) {
+        const pwrec *r = (const pwrec *)(g_pw_load + off);
+        off += vka_pw_size(r);
+        if (r->kind != VKA_PW_CS || r->klen) continue;
+        for (int i = 0; i < VKA_MEMU_NTAG; i++) {
+            if (!vka_memu_tag_vs(i) && vka_predict_stage(r->key[0] ^ vka_memu_tag(i)) == 7) { count[vka_memu_tag_soa(i)]++; break; }
+        }
+    }
+    return count[1] >= count[0];   // with no history, try the configured component-major order first where it fits
+}
+static void pred_mesh_plan(uint32_t nd, size_t *len) {
+    struct { uint64_t key; int form; } other[PRED_MESH_MAX];
+    unsigned nother = 0;
+    vkla_progs seen = {0};
+    int prefer = nd && VKA_ENV("DM_VK_MESH_EMU_SOA", 0) ? mesh_preferred_order() : 0;
+    int zero = vka_depth_zero();
+    vka_shader_trial(1);
+    for (uint32_t i = 0; i < nd && pred_live(); i++) {
+        if (!atomic_load_explicit(&g_decls.ok[i], memory_order_acquire)) continue;
+        for (int j = 0; j < 5 && g_decls.rec[i][j]; j++) {
+            uint64_t parent = g_decls.rec[i][j], id[5] = {parent};
+            int stage = vka_predict_stage(parent);
+            if ((stage != 6 && stage != 7) || vkla_prog_has(&seen, id) || !vkla_prog_add(&seen, id)) continue;
+            if (prep_low_memory(g_prep_floor ? mem_avail_mb() : 0)) goto done;
+            struct vka_lyh *held;
+            vka_shader *s = vka_memu_parent_open(parent, &held);
+            if (!s) continue;
+            unsigned orders = vka_memu_orders(s);
+            int gl = s->e->stage == DMSH_VK_STAGE_MS && !zero && (s->e->flags & DMSH_VK_F_GL_DEPTH);
+            vka_memu_parent_close(s, held);
+            if (!orders) continue;
+            int first = orders == 3 ? prefer : orders == 2;
+            if (orders == 3) {   // this parent's other depth convention is evidence of its arena order too
+                int a = mesh_recorded(parent ^ vka_memu_tag(!gl)), b = mesh_recorded(parent ^ vka_memu_tag((!gl) + 3));
+                if (a != b) first = b;
+            }
+            for (int soa = 0; soa <= 1; soa++) {
+                if (!(orders & (1u << soa))) continue;
+                int form = gl + 3 * soa;
+                uint64_t key = parent ^ vka_memu_tag(form), derived[5] = {0, key};
+                if (vkla_prog_has(&seen, derived) || !vkla_prog_add(&seen, derived)) continue;
+                pwrec r = mesh_recipe(key);
+                if (mesh_recorded(key) || ps_holds(vka_pw_hash(&r, NULL), sizeof r)) { g_mesh_skip++; continue; }
+                if (soa == first && g_mesh_n < PRED_MESH_MAX) pred_mesh_append(key, form, len);
+                else if (soa != first && nother < PRED_MESH_MAX) { other[nother].key = key; other[nother++].form = form; }
+                else g_mesh_skip++;
+            }
+        }
+    }
+done:
+    vka_shader_trial(0);
+    free(seen.k);
+    for (unsigned i = 0; i < nother; i++) {
+        if (g_mesh_n < PRED_MESH_MAX) pred_mesh_append(other[i].key, other[i].form, len); else g_mesh_skip++;
+    }
+    VLOGQ(pso, "mesh compute predictions: %u planned (limit %u), %u skipped (recorded, stored or over limit)", g_mesh_n, PRED_MESH_MAX, g_mesh_skip);
+}
+// Plan once at the start of the hold. Derived compute keys precede the graphics guesses in the shared VKPR_MAX budget.
 static int pred_plan(void) {
     pred_files_load_once();
     if (ps_full()) { VLOGQ(pso, "pipeline predictions: none new this run (the store is full or could not be opened: DM_VK_PREDICT_MB)"); return 0; }
@@ -265,6 +345,7 @@ static int pred_plan(void) {
     vkpr_model m = {0};
     if (!g_pred_buf || !g_pred_off || !vkpr_train(&m, g_pw_load, g_pw_load_n, !V.vin_dyn, pred_live)) { vkpr_free(&m); return 0; }
     uint32_t nd = vkpr_decl_count(&g_decls), held = 0;
+    if (V.memu) pred_mesh_plan(nd, &len);
     vkpr_recipe *guess = malloc(sizeof *guess);
     for (int pass = 0; guess && pass < 4; pass++) {   // a recorded shader in it first; a .heavy one last (from g_pred_heavy0)
         if (pass == 2) atomic_store(&g_pred_heavy0, g_pred_n);
@@ -329,6 +410,19 @@ static int pred_heavy_take(void) {
 }
 static void pred_heavy_give(int heavy) { if (heavy) atomic_fetch_sub(&g_pred_heavy_n, 1); }
 static int pred_drop(int why) { atomic_fetch_add(&g_pred_dropped, 1); atomic_fetch_add(&g_pred_why_n[why], 1); return 0; }
+static VkPipeline pred_mesh_build(uint64_t key, int form, VkPipelineCache cache) {
+    struct vka_lyh *held;
+    vka_shader *parent = vka_memu_parent_open(key ^ vka_memu_tag(form), &held);
+    if (!parent) return VK_NULL_HANDLE;
+    vka_shader *cs = cs_shared_over(parent) ? NULL : vka_memu_trial_cs(parent, form);
+    vka_shader *sh[VKA_NSTAGE] = {[5] = cs};
+    vka_layout lay;
+    // The private shader address must never be a key in the layout shortcut map.
+    VkPipeline p = cs && cs->key == key && layout_slow(sh, 1, &lay, 0) ? cs_create(cache, 0, cs, &lay, 0, 0, 0).p : VK_NULL_HANDLE;
+    if (cs) vka_memu_free_cs(cs);
+    vka_memu_parent_close(parent, held);
+    return p;
+}
 // Recipe i of the plan: compiled into a cache of its own whose data joins the store, the pipeline and the cache destroyed (nothing in the driver's cache or a map). 1 stored,
 // 0 not (dropped, or left for a later hold), -1 the hold ended or the store is full
 static int pred_one(uint32_t i) {
@@ -336,16 +430,19 @@ static int pred_one(uint32_t i) {
     pwrec r; memcpy(&r, rec, sizeof r);
     vka_gkey k; memset(&k, 0, sizeof k); memcpy(&k, rec + sizeof r, r.klen);
     vka_shader *sh[VKA_NSTAGE] = {0}; vka_layout lay;
-    if (!pred_enter()) return -1;   // (making its shaders and layout counts as its work: none after the hold either)
-    vka_shader_trial(1);
-    int ok = !vka_classic_rp() && pred_resolve(&r, sh, &lay);
-    ok = ok && !vka_shader_trial_bad();
-    vka_shader_trial(0);
-    pred_leave();
-    if (!ok) return pred_drop(PRED_WHY_RESOLVE);
-    uint64_t key = sh[0]->key;
+    int compute = r.kind == VKA_PW_CS;
+    if (!compute) {
+        if (!pred_enter()) return -1;
+        vka_shader_trial(1);
+        int ok = !vka_classic_rp() && pred_resolve(&r, sh, &lay) && !vka_shader_trial_bad();
+        vka_shader_trial(0);
+        pred_leave();
+        if (!ok) return pred_drop(PRED_WHY_RESOLVE);
+    }
+    uint64_t key = r.key[0];
     if (unf_has(key) || pred_unf_has(key)) return pred_drop(PRED_WHY_LISTED);
-    int heavy = gate_heavy(sh[0], sh[1]), cached = 0, tok = hw_enter(0, &cached);   // (a .heavy one too in an ordinary slot: pred_heavy_take below)
+    int heavy = compute ? heavy_has(key) : gate_heavy(sh[0], sh[1]);
+    int cached = 0, tok = hw_enter(0, &cached);   // (a .heavy one too in an ordinary slot: pred_heavy_take below)
     if (cached || !hw_hold(tok, key)) { hw_leave(tok); return cached ? 0 : -1; }   // (over the maps' share: no compile, left for a later hold; none past a stop)
     while (!pred_busy_take(key)) {   // (another prediction builds it now)
         if (!pred_live()) { hw_leave(tok); return -1; }
@@ -362,7 +459,8 @@ static int pred_one(uint32_t i) {
     VkPipelineCache c = VK_NULL_HANDLE; VkPipeline p = VK_NULL_HANDLE; uint8_t *blob = NULL; size_t blen = 0;
     vka_shader_trial(1);
     int bs = build_begin("predicted pipeline", key, sh[1] ? sh[1]->key : 0);   // (a long one joins .heavy; the watchdog names it)
-    if (vk.vkCreatePipelineCache(V.dev, &cci, NULL, &c) == VK_SUCCESS) p = graphics_from_cache(c, 0, sh, &lay, &k);
+    if (vk.vkCreatePipelineCache(V.dev, &cci, NULL, &c) == VK_SUCCESS)
+        p = compute ? pred_mesh_build(key, g_mesh_form[i], c) : graphics_from_cache(c, 0, sh, &lay, &k);
     build_end(bs);
     pred_heavy_give(heavy);
     int bad = vka_shader_trial_bad();   // (a module made in place of a refused one: not this recipe's pipeline)
@@ -379,6 +477,7 @@ static int pred_one(uint32_t i) {
     hw_leave(tok);
     if (stored < 0) return -1;
     if (!stored) return late ? 0 : pred_drop(had ? PRED_WHY_STORE : PRED_WHY_FAILED);
+    if (compute) { atomic_fetch_add(&g_mesh_built, 1); atomic_fetch_add(&g_mesh_bytes, sizeof(vkps_ent) + sizeof r + blen); }
     atomic_fetch_add(&g_pred_compiled, 1);
     if (atomic_load(&g_prep)) vka_pso_save(0);   // (as pw_main: new declarations reach <cache>.progs in a long hold)
     return 1;
@@ -409,6 +508,15 @@ static void pred_phase(void) {
              (unsigned long long)end, VKA_ENV("DM_VK_PREDICT_MB", VKPR_MB));
     }
 }
+static void pred_mesh_summary(void) {
+    if (atomic_load(&g_pred_planned) <= 0) {
+        VLOGQ(pso, "mesh compute predictions: 0 planned, 0 built, 0 skipped (no boot plan)");
+        return;
+    }
+    unsigned built = atomic_load(&g_mesh_built);
+    VLOGQ(pso, "mesh compute predictions: %u planned, %u built, %u skipped (%u planned but not stored), %llu bytes added to the store",
+          g_mesh_n, built, g_mesh_skip + g_mesh_n - built, g_mesh_n - built, (unsigned long long)atomic_load(&g_mesh_bytes));
+}
 // ---------- Play: a map miss made from the store ----------
 static uint64_t rec_key(const uint8_t *rec, int i) { pwrec r; memcpy(&r, rec, sizeof r); return r.key[i]; }
 // The recipe a graphics miss would record (pw_note's, without variants: what the predictor builds), and its hash. 0: not such a recipe
@@ -430,7 +538,7 @@ static int ps_has(vka_shader *const sh[VKA_NSTAGE], const vka_gkey *k, size_t le
 // Entry e's pipeline for this create info: its blob read (pread: the file's pages, which the system may drop, not a heap the driver keeps), a cache made from it alone, the
 // pipeline made from that cache with FAIL_ON_PIPELINE_COMPILE_REQUIRED (compiling nothing: a blob that does not hold this exact pipeline gives none), the cache destroyed.
 // The full recipe is compared first: a hash shared with another recipe never crosses. A read error, a changed byte or no pipeline marks the entry bad
-static VkPipeline ps_make(psent *e, const uint8_t *rec, vka_shader *const sh[VKA_NSTAGE], const vka_layout *lay, const vka_gkey *k) {
+static VkPipeline ps_make(psent *e, const uint8_t *rec, vka_shader *const sh[VKA_NSTAGE], const vka_layout *lay, const vka_gkey *k, cs_result *compute) {
     size_t n = sizeof(vkps_ent) + e->rlen + e->blen; uint8_t *b = malloc(n); VkPipeline p = VK_NULL_HANDLE; vkps_ent head;
     if (!b) return VK_NULL_HANDLE;
     int read = pread(g_ps_fd, b, n, (off_t)e->off) == (ssize_t)n;
@@ -439,7 +547,13 @@ static VkPipeline ps_make(psent *e, const uint8_t *rec, vka_shader *const sh[VKA
     if (read && head.rlen == e->rlen && head.blen == e->blen && vkps_sum(b + sizeof head, e->rlen, b + sizeof head + e->rlen, e->blen) == head.sum) {
         VkPipelineCacheCreateInfo ci = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO, .initialDataSize = e->blen, .pInitialData = b + sizeof head + e->rlen};
         VkPipelineCache c;
-        if (vk.vkCreatePipelineCache(V.dev, &ci, NULL, &c) == VK_SUCCESS) { p = graphics_from_cache(c, VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT, sh, lay, k); vk.vkDestroyPipelineCache(V.dev, c, NULL); }
+        if (vk.vkCreatePipelineCache(V.dev, &ci, NULL, &c) == VK_SUCCESS) {
+            if (compute) {
+                *compute = cs_create(c, VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT, sh[5], lay, 0, 0, 0);
+                p = compute->p;
+            } else p = graphics_from_cache(c, VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT, sh, lay, k);
+            vk.vkDestroyPipelineCache(V.dev, c, NULL);
+        }
     }
     free(b);
     if (!p) { atomic_store(&e->bad, 1); atomic_fetch_add(&g_ps_failed, 1); }
@@ -451,7 +565,7 @@ static int ps_obtain(gval *g, size_t len, vka_shader *const sh[VKA_NSTAGE], cons
     uint8_t rec[VKPS_RMAX]; uint64_t h; uint32_t klen = (uint32_t)(len - offsetof(gkey_full, k)), n = atomic_load_explicit(&g_ps_n, memory_order_acquire);
     if (!n || !ps_recipe(sh, k, klen, rec, &h)) return 0;
     uint64_t t0 = now_ns(); VkPipeline p = VK_NULL_HANDLE; uint32_t s = (uint32_t)h & (VKPR_SLOTS - 1);
-    for (psent *e; !p && (e = ps_next(h, (uint32_t)sizeof(pwrec) + klen, &s)); ) if (!atomic_load(&e->bad)) p = ps_make(e, rec, sh, lay, k);
+    for (psent *e; !p && (e = ps_next(h, (uint32_t)sizeof(pwrec) + klen, &s)); ) if (!atomic_load(&e->bad)) p = ps_make(e, rec, sh, lay, k, NULL);
     if (!p) return 0;
     uint64_t dns = now_ns() - t0;
     pw_note(VKA_PW_GFX, sh, k, klen, now_ns() - t_make);
@@ -462,5 +576,37 @@ static int ps_obtain(gval *g, size_t len, vka_shader *const sh[VKA_NSTAGE], cons
     if (atomic_fetch_add(&g_ps_loads, 1) < 32)   // (the first ones: their cost)
         VLOGQ(pso, "predicted pipeline %016llx/%016llx made from the store in %.2f ms %s", (unsigned long long)rec_key(rec, 0), (unsigned long long)rec_key(rec, 1), dns / 1e6,
               bg ? "in the background (a late draw's)" : "on the frame path");
+    return 1;
+}
+
+// cs_build publishes a hit and records it like any other pipeline used by a draw.
+static int ps_load_cs(vka_shader *cs, const vka_layout *lay, int prewarm, cs_result *out) {
+    pwrec r = mesh_recipe(cs->key);
+    uint64_t t0 = now_ns(), h = vka_pw_hash(&r, NULL);
+    uint32_t slot = (uint32_t)h & (VKPR_SLOTS - 1);
+    vka_shader *sh[VKA_NSTAGE] = {[5] = cs};
+    VkPipeline p = VK_NULL_HANDLE;
+    int stored = 0;
+    if (atomic_load_explicit(&g_ps_n, memory_order_acquire)) {
+        for (psent *e; !p && (e = ps_next(h, sizeof r, &slot));) {
+            stored = 1;
+            if (!atomic_load(&e->bad)) p = ps_make(e, (const uint8_t *)&r, sh, lay, NULL, out);
+        }
+    }
+    if (!p) {
+        if (!prewarm) {
+            int planned = 0;
+            if (!stored && atomic_load(&g_pred_planned) > 0)
+                for (unsigned i = 0; i < g_mesh_n; i++) {
+                    if (rec_key(g_pred_buf + g_pred_off[i], 0) == cs->key) { planned = 1; break; }
+                }
+            VLOGQ(pso, "mesh compute %016llx draw-time miss: prediction %s; building synchronously", (unsigned long long)cs->key,
+                  stored ? "stored but not loadable" : planned ? "planned but not stored" : "absent");
+        }
+        return 0;
+    }
+    uint64_t dns = now_ns() - t0;
+    atomic_fetch_add(&g_ps_loads, 1);
+    VLOGQ(pso, "mesh compute %016llx made from the prediction store in %.2f ms (%s)", (unsigned long long)cs->key, dns / 1e6, prewarm ? "prewarm" : "draw");
     return 1;
 }

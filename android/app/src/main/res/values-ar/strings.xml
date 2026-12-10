@@ -115,7 +115,7 @@
     <string name="home_added_to_name">أضيف إلى %1$s</string>
     <string name="home_companion_added">يبقى %1$s ملفًا مستقلًا بجانب اللعبة، كتحديث ومحتوى إضافي لها. تعمل اللعبة بالإصدار المجهّز لها حتى تجهّزها من جديد: يبني ذلك كود أحدث إصدار ويعيد استخدام المظلّلات المترجمة سابقًا. تبقى الحفظات.</string>
     <string name="thor_driver_stock">Turnip 944ddb8 · Mesa الأصلي</string>
-    <string name="thor_driver_oq">Turnip 944ddb8 · Asterwake، بلا انتظار للاستعلامات (محفوف بالمخاطر)</string>
+    <string name="thor_driver_oq">Turnip 944ddb8 · Asterwake، بلا انتظار للاستعلامات</string>
     <string name="thor_driver_sparse">Turnip 944ddb8 · Asterwake، خامات متفرقة (تجريبي)</string>
     <string name="home_lossless_dll_installed">تم تثبيت Lossless.dll</string>
     <string name="home_more">المزيد</string>
@@ -385,9 +385,6 @@
     <string name="game_position_this_screen">الموضع (هذه الشاشة)</string>
     <string name="game_press_l_r">اضغط L + R</string>
     <string name="game_ram_saver">توفير الذاكرة</string>
-    <string name="game_ram_saver_strong">توفير الذاكرة: قوي</string>
-    <string name="game_ram_saver_strong_off">مثل توفير الذاكرة</string>
-    <string name="game_ram_saver_strong_on">ذاكرة أقل: تُحذف أدق مستويين للخامات (تحتفظ الخامة بجزء من ستة عشر)، وذاكرة خامات بسدس الذاكرة، وخط معالجة واحد في الخلفية في كل مرة. يشمل توفير الذاكرة؛ ولا يُفعَّل توليد الإطارات تلقائياً</string>
     <string name="game_recommended_for_this_phone">موصى به لهذا الهاتف</string>
     <string name="game_remove_picked">إزالة المحدد…</string>
     <string name="game_remove_ticked">إزالة المعلَّم</string>
@@ -415,8 +412,12 @@
     <string name="game_stop_the_game_2">إيقاف اللعبة؟</string>
     <string name="game_switch_2_edition">Switch 2 Edition</string>
     <string name="game_target_frame_rate">معدل الإطارات المستهدف</string>
-    <string name="game_texture_data_in_a_file">بيانات الخامات في ملف (تحتاج إلى عدة غيغابايت فارغة)، ذاكرة خامات أصغر، وخامات قريبة أقل حدة قليلاً</string>
-    <string name="game_texture_data_in_compressed_ram">بيانات الخامات في ذاكرة مضغوطة</string>
+    <string name="game_texture_data_in_a_file">يُبقي اللعبة دون نحو 70 % من ذاكرة الهاتف (نحو 8 غيغابايت في هاتف بذاكرة 12 غيغابايت، و5 غيغابايت في هاتف بذاكرة 8 غيغابايت): ذاكرة مؤقتة أصغر للخامات، ورفع الخامات بوتيرة أعلى، وخط معالجة واحد في الخلفية في كل مرة</string>
+    <string name="game_texture_data_in_compressed_ram">ذاكرة مؤقتة للخامات بأكبر حجم تسمح به الذاكرة المتاحة</string>
+    <string name="game_texture_detail">تفاصيل الخامات</string>
+    <string name="game_texture_full">كاملة</string>
+    <string name="game_texture_softest">الأنعم</string>
+    <string name="game_texture_detail_note">«أنعم» يحذف أدق مستوى من الخامات الكبيرة: تقطّع أقل عند تحميل مناطق جديدة، وخامات أقل حدة قليلاً عن قرب. «كاملة» تُبقي كل المستويات، و«الأنعم» يحذف مستويين</string>
     <string name="game_the_game_ends_unsaved_progress">تنتهي اللعبة؛ ويضيع التقدم غير المحفوظ. يبقى السجل لـ «مشاركة السجل».</string>
     <string name="game_the_game_s_own">ملف اللعبة نفسها</string>
     <string name="game_the_game_will_follow_global">ستتبع اللعبة الإعدادات العامة. تبقى أسطر متغيرات البيئة الإضافية.</string>

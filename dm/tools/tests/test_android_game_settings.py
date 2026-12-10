@@ -45,6 +45,25 @@ class GameSettingsPage(unittest.TestCase):
         self.assertRegex(self.gs, r'speed\.add\(track\(recRows, Recommend\.KEEP_GPU_UP, new Ui\.Setting\(a, "[^"]+", "Keep GPU clock up", null\)\s*\.toggle\(a, Prefs\.keepGpuUp\(a, id\)', 'a Speed row with a recommendation on the Performance tab')
         self.assertIn('the phone runs warmer', self.gs, 'the row says the cost')
 
+    def test_ram_saver_and_texture_detail(self):   # RAM saver is one switch; Texture detail (soft textures) is its own Picture row; old Strong moves to both, once
+        prefs = (SRC / 'Prefs.java').read_text(encoding='utf-8')
+        self.assertIn('return of(c).getBoolean(gameKey("ram_saver2", titleId), false);', prefs, 'the old RAM saver is not carried over')
+        self.assertIn('if (strong && !ownTexDetail(c, titleId)) texDetail(c, titleId, 2);', prefs, 'Strong starts Texture detail at Softest')
+        self.assertRegex(prefs, r'GAME_SETTINGS = \{[^}]*"ram_saver_strong", "ram_saver2"', 'Reset to defaults clears the old and new keys')
+        act = (SRC / 'GameActivity.java').read_text(encoding='utf-8')
+        self.assertIn('if (Prefs.ramSaver(this, id)) env.add("DM_VK_RAM_SAVER=1");', act)
+        self.assertNotIn('env.add("DM_VK_TEX_SOFT', act, 'Texture detail is the Advanced rows: they come with the Advanced lines, once')
+        self.assertIn('texDetail(c, titleId, null);   // (kept in its Advanced rows', prefs, 'Reset to defaults resets Texture detail')
+        self.assertNotIn('DM_VK_RAM_SAVER=2', act, 'Strong is gone')
+        self.assertIn('picture.add(new Ui.Setting(a, "🧶", "Texture detail", v -> texDetail(a, g, again))', self.gs, 'a Picture row for every game')
+        self.assertIn('return p != null && p.texSoft ? 1 : 0;', prefs, 'the default is Full unless the profile says tex_soft on')
+
+    def test_step_slider_default_locks(self):   # Default ticked: the slider can't move (a move was dropped at OK); unticked: OK keeps where the slider is
+        ss = (SRC / 'StepSlider.java').read_text(encoding='utf-8')
+        self.assertIn('sb.setEnabled(!on);', ss, 'Default ticked locks the slider')
+        self.assertIn('if (on && di >= 0) sb.setProgress(di);', ss, 'Default ticked shows the default step')
+        self.assertIn('set.accept(d != null && d.isChecked() ? null : sb.getProgress());', ss, 'OK saves the slider position')
+
     def test_short_titles(self):
         t = titles(self.gs)
         self.assertGreater(len(t), 25)

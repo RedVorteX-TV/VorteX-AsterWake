@@ -16,6 +16,7 @@ enum { VKTL_KEEP_FRAMES = 2,      // an image used in the current or the previou
        VKTL_WS_FRAMES = 8,        // an image used in this frame or the VKTL_WS_FRAMES before it is the scene's working set: the pressure policy never takes it back
        VKTL_GPU_FRAMES = 120 };   // an image whose content is only the GPU's (rendered, not uploaded): kept whatever its age, unless the system is stalling hard on memory; then it goes after this many unused frames and after every image that can be uploaded again
 #define VKTL_FLOOR (512 * VKTL_MIB)
+#define VKTL_SAVER_KEEP_FRAMES 300
 #define VKTL_12GB (12 * 1024 * VKTL_MIB)   // the 12 GB class: the reserve rules below treat MemTotal at or under this differently
 
 typedef struct {
@@ -26,7 +27,10 @@ typedef struct {
     uint64_t ws_bytes;                 // the bytes of the images of the working set (the scene's, which evicting only uploads again)
     double psi_some10;                 // /proc/pressure/memory "some avg10": the share of the last 10 s some task stalled on memory, in percent (< 0 = not known)
     uint64_t fb_bytes;                 // the file-backed pools' bytes (DM_MEM_FILEBACK; vktl_fb_counted), 0 = none or DM_VK_IMG_FB_AVAIL=0
-    uint64_t recent_bytes;             // the bytes of the images used in the last DM_VK_IMG_KEEP_FRAMES frames (vktl_keep_set), 0 = not measured
+    uint64_t recent_bytes;             // bytes used within the policy's keep window (vktl_keep_set or vktl_saver_keep), 0 = not measured
+    uint64_t saver_budget;             // the RAM saver's process budget, 0 when off
+    uint64_t process_total;            // RssAnon + VmSwap + GPU memory (cache_allocated if GPU usage is unknown)
+    uint64_t cache_allocated;          // allocated image memory, including free block space and deferred frees
 } vktl_in;
 
 // The memory-pressure policy (Linux PSI): Android's lmkd kills the foreground game by how long tasks stall on memory, not by how much is free, so the cache follows it too.
@@ -45,7 +49,7 @@ typedef struct {
 enum { VKTL_PSI_STEP = 8 };          // give back at most an eighth of what is not the working set in one update
 
 // The switches: DM_VK_IMG_RESERVE_MB picks the RAM reserve's rule, DM_VK_IMG_PSI the pressure policy, and the three marks the policy's thresholds
-typedef struct { int mb; int psi; double hold, ease, shrink; int saver; int deficit; } vktl_cfg;   // saver: DM_VK_RAM_SAVER (Game settings > RAM saver: 1; Strong: 2), below; deficit: DM_VK_IMG_DEFICIT (vktl_limit: 1 on, 0 off, -1 the default: on while vktl_fb_counted)
+typedef struct { int mb; int psi; double hold, ease, shrink; int saver; int deficit; } vktl_cfg;   // saver: DM_VK_RAM_SAVER (Game settings > RAM saver: 1; 2 from older settings, the same), below; deficit: DM_VK_IMG_DEFICIT (vktl_limit: 1 on, 0 off, -1 the default: on while vktl_fb_counted)
 static inline vktl_cfg vktl_cfg_default(void) { vktl_cfg c = {0, 1, VKTL_PSI_HOLD, VKTL_PSI_EASE, VKTL_PSI_SHRINK, 0, -1}; return c; }
 // The values an env switch gave, made safe: a mark that is not a finite positive percent, or an ease mark at or above the hold mark, would press and ease on the same
 // reading and flap the cache at every update, so the default fills in for it (the thrashed cache is worse than the mark the player asked for). DM_VK_IMG_PSI has two
@@ -75,7 +79,7 @@ static inline uint64_t vktl_reserve(uint64_t mem_total, const vktl_cfg *c, int p
     if (c->mb > 0) return (uint64_t)c->mb << 20;
     // RAM saver (DM_VK_RAM_SAVER) does NOT change the reserve: a permanent eighth took the cache's headroom on a phone whose MemAvailable is low by design (Android keeps cached apps
     // and zram: 2 GiB of 15 on the test phone), so the limit fell to the images the cache already held and the scene thrashed (OoT castle, 0.1-0.4 fps). The saver's protection
-    // is the ceiling (vktl_saver_cap), soft textures and the pressure rule above, which raises the eighth while the system really stalls
+    // comes from its process budget (vktl_saver_cap) and soft textures; the usual pressure rule raises the reserve while the system stalls
     // With the pressure term off, the rule that was there before this one, verbatim: the eighth on the class with no floor on it (a 3 GiB device kept 384 MiB)
     if (!c->psi) return mem_total && mem_total <= VKTL_12GB ? mem_total / 8 : small;
     // What keeps lmkd away where the game itself needs nearly all the RAM the system leaves (Ocarina of Time on an Odin 2 Portal, 11 GiB: the images grew to 3.2 GiB
@@ -105,6 +109,36 @@ static inline uint64_t vktl_keep_frames(const vktl_in *in, const vktl_cfg *c, in
 static inline int vktl_skip_keep(uint64_t keep_frames, uint64_t cur_frame, uint64_t last_frame) {
     return keep_frames && last_frame && cur_frame >= last_frame && cur_frame - last_frame <= keep_frames;
 }
+static inline int vktl_saver_keep_frames(int frames) { return frames > VKTL_WS_FRAMES ? frames : VKTL_WS_FRAMES + 1; }
+enum { VKTL_GONE_BITS = 12, VKTL_GONE_N = 1 << VKTL_GONE_BITS, VKTL_SHIELD_WINDOW = 1800 };   // (the gone table and window: "Images the saver evicted" below)
+// The shared prune checks fences, references and pool slots separately.
+// recurs: the image was made again soon after the saver evicted its texture (vktl_gone_* below); it is a candidate only once unused for VKTL_SHIELD_WINDOW frames
+static inline int vktl_saver_candidate(uint64_t keep_frames, uint64_t cur_frame, uint64_t last_frame, uint64_t bytes,
+                                      int holds, int gpu_owned, int is_video, int recurs) {
+    uint64_t keep = recurs && keep_frames < VKTL_SHIELD_WINDOW ? VKTL_SHIELD_WINDOW : keep_frames;
+    return bytes && !holds && !gpu_owned && !is_video && !vktl_skip_keep(keep, cur_frame, last_frame);
+}
+// Images the saver evicted that come back (vka_tex.c saver_recurs, g_saver_gone). With a short keep (DM_VK_RAM_SAVER_KEEP_FRAMES 60-90) the saver evicted textures the scene reads every few
+// seconds, and each came back with fresh memory and a new upload: Ocarina of Time's route (Strong, 2026-12-09) made 6,168 large images again, 70 GB, and frames of 100 ms or more
+// went from 80 to 267. The cost is about 0.3 ms per MB (memory 0.18, upload 0.1) wherever the memory comes from, so the only fix is not evicting what comes back.
+// A saver-only eviction notes its texture (storage, size, format) with the frame; an image made for a noted texture within VKTL_SHIELD_WINDOW frames recurs: the saver
+// takes it only after VKTL_SHIELD_WINDOW frames unused, not after its keep window. A fixed 3,600-frame shield instead let the saver evict it again once the shield ran out,
+// and it came back again: the same route made 9,547 images again (10.4 GB) with the shield (aw392, Strong, keep 60). The ordinary limit and pressure still take it.
+// ponytail: a lossy direct-mapped table (a collision drops the older note: that texture is evicted once more before it recurs); a keyed map if that ever shows in the counts
+typedef struct { uint64_t key, frame; } vktl_gone;
+static inline uint64_t vktl_gone_key(const void *mem, uint32_t w, uint32_t h, uint32_t format) {
+    uint64_t k = (uint64_t)(uintptr_t)mem * 0x9E3779B97F4A7C15ull ^ ((uint64_t)w << 32 | h) * 0xC2B2AE3D27D4EB4Full ^ (uint64_t)format * 0x165667B19E3779F9ull;
+    return k ? k : 1;   // (0 marks an empty slot)
+}
+static inline vktl_gone *vktl_gone_slot(vktl_gone *t, uint64_t key) { return &t[(key * 0x9E3779B97F4A7C15ull) >> (64 - VKTL_GONE_BITS)]; }
+static inline void vktl_gone_note(vktl_gone *t, uint64_t key, uint64_t frame) { vktl_gone *e = vktl_gone_slot(t, key); e->key = key; e->frame = frame; }
+// 1: key was evicted by the saver at most window frames before frame (the note is used up either way)
+static inline int vktl_gone_take(vktl_gone *t, uint64_t key, uint64_t frame, uint64_t window) {
+    vktl_gone *e = vktl_gone_slot(t, key);
+    if (e->key != key) return 0;
+    e->key = 0;
+    return frame >= e->frame && frame - e->frame <= window;
+}
 
 typedef struct { int pressed; } vktl_psi;   // carried between limit updates: the hysteresis' state
 // Enter pressure at hold; leave it under ease, and only with some RAM actually free again (the reserve in force plus 256 MiB), so a cache that gave RAM back is not eased
@@ -126,14 +160,40 @@ static inline uint64_t vktl_pressure_limit(uint64_t lim, const vktl_in *in, cons
     if (l < lim) lim = l;
     return lim < VKTL_FLOOR ? VKTL_FLOOR : lim;
 }
-// RAM saver's ceiling on the limit (DM_VK_RAM_SAVER): a quarter of MemTotal (2.7 GiB on 11 GiB, 6 GiB on 24 GiB), a sixth with Strong (DM_VK_RAM_SAVER=2: 1.8 GiB on 11 GiB),
-// never under the working set (evicting that only uploads it again) or the floor. 0 = no ceiling (switch off, or MemTotal not known)
-static inline uint64_t vktl_saver_cap(const vktl_cfg *c, uint64_t mem_total, uint64_t ws_bytes) {
-    if (c->saver <= 0 || !mem_total) return 0;
-    uint64_t cap = mem_total / (c->saver >= 2 ? 6 : 4);
-    if (cap < ws_bytes) cap = ws_bytes;
-    return cap < VKTL_FLOOR ? VKTL_FLOOR : cap;
+// The RAM saver's process budget: DM_VK_RAM_BUDGET_MB (live) when set, else VKTL_SAVER_PCT of MemTotal (mem_total, bytes): about 8 GB on a 12 GB phone (MemTotal ~11.2 GiB),
+// about 5 GB on an 8 GB phone (~7.3 GiB). 0 with the saver off or MemTotal not known
+enum { VKTL_SAVER_PCT = 70 };
+static inline uint64_t vktl_saver_budget(const vktl_cfg *c, int mb, uint64_t mem_total) {
+    if (c->saver <= 0) return 0;
+    return mb > 0 ? (uint64_t)mb * VKTL_MIB : mem_total / 100 * VKTL_SAVER_PCT;
 }
+// The bytes the shipped policy keeps: the floor or the working set, whichever is larger
+static inline uint64_t vktl_keep_bytes(uint64_t ws_bytes) { return ws_bytes > VKTL_FLOOR ? ws_bytes : VKTL_FLOOR; }
+// KGSL can fail a sample when mapped exceeds total. Keep the last successful sample, including a valid zero.
+typedef struct { uint64_t bytes; int known; } vktl_kgsl;
+static inline int vktl_kgsl_update(vktl_kgsl *s, int ok, uint64_t bytes) {
+    if (ok) { s->bytes = bytes; s->known = 1; }
+    return s->known;
+}
+static inline uint64_t vktl_saver_total(uint64_t cpu_bytes, uint64_t gpu_bytes, int gpu_known, uint64_t cache_allocated) {
+    return cpu_bytes + (gpu_known ? gpu_bytes : cache_allocated);
+}
+static inline uint64_t vktl_saver_keep(const vktl_in *in) {
+    return vktl_keep_bytes(in->recent_bytes > in->ws_bytes ? in->recent_bytes : in->ws_bytes);
+}
+// RAM saver's ceiling on allocated cache memory, including the recent-set floor.
+static inline uint64_t vktl_saver_cap(const vktl_in *in) {
+    if (!in->saver_budget) return 0;
+    uint64_t cap = vktl_sub(in->saver_budget, vktl_sub(in->process_total, in->cache_allocated));
+    uint64_t floor = vktl_saver_keep(in);
+    return cap > floor ? cap : floor;
+}
+static inline uint64_t vktl_saver_live_limit(uint64_t cap, uint64_t slack, uint64_t keep) {
+    if (!cap) return 0;   // no budget: no cap (vktl_saver_limit leaves the limit), not the keep set
+    uint64_t live = vktl_sub(cap, slack);
+    return live > keep ? live : keep;
+}
+static inline uint64_t vktl_saver_limit(uint64_t limit, uint64_t cap) { return cap && cap < limit ? cap : limit; }
 // The limit in bytes; floor when nothing is known. MemAvailable under the reserve with DM_VK_IMG_DEFICIT=1 (live, default 0 = off): half the shortfall comes off the cache's own bytes at each update, so
 // the images outside the working set give it back (the prune never goes under the working set, vktl_target). Without it the limit stayed at the cache's own size while
 // MemAvailable sat ~660 MiB under the reserve with ~800 MiB of the cache outside the working set, and the pressure term only holds until its shrink mark (Ocarina of Time,
@@ -159,7 +219,6 @@ static inline uint64_t vktl_limit(const vktl_in *in, const vktl_cfg *c, int pres
         uint64_t l = vktl_sub(in->heap_budget - in->heap_budget / 16, other); if (l < lim) lim = l;
     } else if (in->heap_size) { uint64_t l = in->heap_size / 2; if (l < lim) lim = l; }   // (no budget: half the heap, which on a unified-memory phone is the RAM)
     if (lim == UINT64_MAX || lim < VKTL_FLOOR) lim = VKTL_FLOOR;
-    { uint64_t cap = vktl_saver_cap(c, in->mem_total, in->ws_bytes); if (cap && lim > cap) lim = cap; }
     if (c->psi) lim = vktl_pressure_limit(lim, in, c, pressed);
     return lim;
 }
@@ -170,8 +229,6 @@ static inline uint64_t vktl_target(uint64_t limit, uint64_t ws_bytes, const vktl
     uint64_t t = c->psi == 1 && pressed ? limit : limit - limit / 16;
     return ws_bytes > t ? ws_bytes : t;
 }
-// The bytes the shipped policy will not prune under: the floor, or the working set when that is larger (a scene over the floor keeps its own)
-static inline uint64_t vktl_keep_bytes(uint64_t ws_bytes) { return ws_bytes > VKTL_FLOOR ? ws_bytes : VKTL_FLOOR; }
 // Whether the working set is protected at all: by the shipped policy, and not under DM_VK_IMG_LIMIT_MB, which replaces the rule and this guard with the pinned limit
 static inline int vktl_ws_active(const vktl_cfg *c, int pinned) { return c->psi == 1 && !pinned; }
 // Whether this image is the working set (`cur_frame - last_frame` within VKTL_WS_FRAMES: evicting one of those makes the next frames upload it again, which is the churn
@@ -190,6 +247,9 @@ static inline int vktl_guard_ws(const vktl_cfg *c, int pinned, uint64_t total_by
 // A prune spread over frames (DM_VK_PRUNE_MS: a budget of replay-thread time a frame gives to evictions). A miss prunes when the cache is over its limit, or when the
 // last prune ran out of its frame's budget (more) before the cache was down to its target (vktl_target's value, given by the caller)
 static inline int vktl_prune_due(uint64_t total, uint64_t limit, uint64_t target, int more) { return limit && (total > limit || (more && total > target)); }
+static inline int vktl_saver_prune_due(uint64_t total, uint64_t limit, uint64_t target, int more, uint64_t dry_bytes) {
+    return total > dry_bytes && vktl_prune_due(total, limit, target, more);
+}
 // Whether the eviction loop stops before candidate k: the frame's budget (0: none) spent, counting this prune's time; the clock is read every 8 evictions, and the first
 // is always made so that a prune moves on even with a budget smaller than one eviction
 static inline int vktl_budget_spent(uint64_t budget_ns, int k, uint64_t spent_ns) { return budget_ns && k && !(k & 7) && spent_ns >= budget_ns; }

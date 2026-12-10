@@ -35,6 +35,9 @@ static const char *dm_module_dir(void) { return "."; }
 static struct { int qcom_old, vin_dyn; } V;
 static int la_on(void) { return 0; }
 static void la_learn(const uint64_t key[5], const void *kb, uint32_t klen, int known) { (void)key; (void)kb; (void)klen; (void)known; }
+// the prewarm pick and whether the pipeline cache was read back (vka_pso.c's pw_pick_on and g_pc_persisted): the pick changes only the cost file, not the lists checked here
+static int g_pc_persisted;
+static int pw_pick_on(void) { return VKA_ENV("DM_VK_PREWARM_PICK", 1) != 0; }
 '''
         fixture += section('static pthread_mutex_t g_pw_mu', 'static _Atomic uint32_t g_pw_next')
         fixture += section('static size_t pw_size(', '// Called under g_mu, once per prewarmed')

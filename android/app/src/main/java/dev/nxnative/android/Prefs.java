@@ -297,7 +297,7 @@ final class Prefs {
     /** The recommended frame rate cap as the launcher stores it (Recommend.cap), null for none */
     static Integer recCap(Context c, String titleId) { return Recommend.cap(rec(c, titleId, Recommend.FPS_CAP), limited(titleId)); }
     /** Game settings › Reset to defaults: every choice of the game's own back to the main screen's default (Extra environment's lines stay) */
-    static final String[] GAME_SETTINGS = {"window", "op_mode", "render_pct", "gfx_quality", "fps_cap", "fps_locker", "gpu_driver", "gpu_ts", "pause_return", "ndsr_choice2", "ndsr_sharp", "drs2", "ram_saver", "ram_saver_strong", "decouple", "hold60", "vk_adpf_span_any", "full_vegetation", "gsr2_clarity", "dlss_sharp", "dlss_mode", "scene_res", "res_preset", "aspect", "cheats", "screen_scale", "custom_card"};
+    static final String[] GAME_SETTINGS = {"window", "op_mode", "render_pct", "gfx_quality", "fps_cap", "fps_locker", "gpu_driver", "gpu_ts", "pause_return", "ndsr_choice2", "ndsr_sharp", "drs2", "ram_saver", "ram_saver_strong", "ram_saver2", "decouple", "hold60", "vk_adpf_span_any", "full_vegetation", "gsr2_clarity", "dlss_sharp", "dlss_mode", "scene_res", "res_preset", "aspect", "cheats", "screen_scale", "custom_card"};
     static void resetGame(Context c, String titleId) {
         SharedPreferences.Editor e = of(c).edit();
         for (String k : GAME_SETTINGS) e.remove(gameKey(k, titleId));
@@ -307,6 +307,7 @@ final class Prefs {
             for (Profile.Option opt : p.options) e.remove(gameKey("opt_" + opt.env, titleId));
         }
         e.commit();
+        texDetail(c, titleId, null);   // (kept in its Advanced rows, not in GAME_SETTINGS)
     }
 
     // ---- Recommended settings per phone (game.tsv recommend rows: Recommend). Computed at each read, never stored: a release that changes a recommendation reaches every
@@ -343,7 +344,7 @@ final class Prefs {
         if (want == null) return null;
         java.util.Map<String, java.util.Map<String, String>> inst = new java.util.LinkedHashMap<>();
         java.util.List<GpuDriver.Info> drivers = GpuDriver.installed(c);   // the bundled Turnip first: the stock and test builds beside it sort ahead of it by folder
-        drivers.sort(java.util.Comparator.comparing(i -> !i.dir.getName().equals(ThorProfile.DRIVER)));
+        drivers.sort(java.util.Comparator.comparing(i -> !i.dir.getName().equals(ThorProfile.driverFor(titleId))));
         for (GpuDriver.Info i : drivers) inst.put(i.dir.getName(), facts(c, i.dir.getName()));
         return Recommend.resolveDriver(want, sys, inst, of(c).getString("gpu_driver", ""));
     }
@@ -648,16 +649,42 @@ final class Prefs {
         AdvancedSettings.set(c, "DM_VK_PREDICT", titleId, on ? "1" : recommended ? "0" : null);
     }
     /**
-     * RAM saver (per game, off by default; from Anka Native, NOTICE.md): DM_MEM_FILEBACK=1 with DM_MEM_FILEBACK_KINDS=shader,texture for the host (both kinds are
-     * file-backed for every game by default since 2026-12-08; the saver names them anyway, beside DM_VK_RAM_SAVER), so the game's large write-once texture pools live in a file in the app's cache folder instead of anonymous memory: clean file pages the kernel drops instead of compressing them into
-     * zram. For phones short of RAM with free storage; it writes the pools' data to storage at each area load. Lines in env.txt or the game's own lines win
+     * RAM saver (per game, off by default): DM_VK_RAM_SAVER=1 trims the Vulkan texture cache to keep the process under 70% of the phone's RAM, with one background
+     * compile in play. Lines in env.txt or the game's own lines win.
      */
-    static boolean ramSaver(Context c, String titleId) { return of(c).getBoolean(gameKey("ram_saver", titleId), false); }
-    static void ramSaver(Context c, String titleId, boolean on) { of(c).edit().putBoolean(gameKey("ram_saver", titleId), on).commit(); }
-    /** RAM saver Strong (a second switch beside RAM saver; the stored "ram_saver" stays a boolean, so old true = level 1): off 0, saver 1, strong 2. Strong includes the saver */
-    static boolean ramSaverStrong(Context c, String titleId) { return of(c).getBoolean(gameKey("ram_saver_strong", titleId), false); }
-    static void ramSaverStrong(Context c, String titleId, boolean on) { of(c).edit().putBoolean(gameKey("ram_saver_strong", titleId), on).commit(); }
-    static int ramSaverLevel(Context c, String titleId) { return ramSaverStrong(c, titleId) ? 2 : ramSaver(c, titleId) ? 1 : 0; }
+    static boolean ramSaver(Context c, String titleId) { strongMoved(c, titleId); return of(c).getBoolean(gameKey("ram_saver2", titleId), false); }
+    static void ramSaver(Context c, String titleId, boolean on) { of(c).edit().putBoolean(gameKey("ram_saver2", titleId), on).commit(); }
+    /** Until 2026-12-09 RAM saver had two switches. "ram_saver" is not carried over (soft textures, the part that helped, are everyone's default now); Strong
+     *  ("ram_saver_strong") becomes RAM saver on with Texture detail Softest, once */
+    private static void strongMoved(Context c, String titleId) {
+        String k = gameKey("ram_saver_strong", titleId);
+        if (!of(c).contains(k)) return;
+        boolean strong = of(c).getBoolean(k, false);
+        SharedPreferences.Editor e = of(c).edit().remove(k);
+        if (strong && !of(c).contains(gameKey("ram_saver2", titleId))) e.putBoolean(gameKey("ram_saver2", titleId), true);
+        e.commit();
+        if (strong && !ownTexDetail(c, titleId)) texDetail(c, titleId, 2);
+    }
+    /**
+     * Texture detail (per game; the Advanced rows DM_VK_TEX_SOFT and DM_VK_TEX_SOFT_LEVELS hold it, also set on the Advanced page and by the fix finder): 0 Full (DM_VK_TEX_SOFT=0), 1 Softer (soft textures,
+     * one level left out), 2 Softest (DM_VK_TEX_SOFT_LEVELS=2; 3 from the Advanced row shows as Softest too). Unset: the profile's, texDetailDefault
+     */
+    static int texDetail(Context c, String titleId) {
+        strongMoved(c, titleId);   // (the game page shows this row before RAM saver's)
+        String on = AdvancedSettings.effective(c, "DM_VK_TEX_SOFT", titleId);
+        if (on == null ? texDetailDefault(titleId) == 0 : "0".equals(on)) return 0;
+        String lv = AdvancedSettings.effective(c, "DM_VK_TEX_SOFT_LEVELS", titleId);
+        return lv != null && !"1".equals(lv) ? 2 : 1;   // (2 or 3 levels show as Softest)
+    }
+    /** Full, or Softer for a profile with tex_soft on (Ocarina of Time, Mario Kart World): what the host does with no DM_VK_TEX_SOFT line */
+    static int texDetailDefault(String titleId) { Profile p = Profile.of(titleId); return p != null && p.texSoft ? 1 : 0; }
+    static boolean ownTexDetail(Context c, String titleId) { return AdvancedSettings.own(c, "DM_VK_TEX_SOFT", titleId) != null || AdvancedSettings.own(c, "DM_VK_TEX_SOFT_LEVELS", titleId) != null; }
+    /** null: the profile's default (texDetailDefault) */
+    static void texDetail(Context c, String titleId, Integer v) {
+        AdvancedSettings.set(c, "DM_VK_TEX_SOFT", titleId, v == null ? null : v == 0 ? "0" : "1");
+        AdvancedSettings.set(c, "DM_VK_TEX_SOFT_LEVELS", titleId, v == null || v == 0 ? null : String.valueOf(v));
+    }
+    static String[] texDetailNames() { return new String[] {Tx.s(R.string.game_texture_full), Tx.s(R.string.game_softer), Tx.s(R.string.game_texture_softest)}; }
     /** Game settings › Classic render passes (DM_VK_CLASSIC_RP): VkRenderPasses with imageless framebuffers instead of dynamic rendering. Off by default (a GPU loss on Adreno 830 with Turnip, open) */
     static boolean classicPasses(Context c, String titleId) { return of(c).getBoolean(gameKey("vk_classic_rp", titleId), false); }
     static void classicPasses(Context c, String titleId, boolean on) { of(c).edit().putBoolean(gameKey("vk_classic_rp", titleId), on).commit(); }

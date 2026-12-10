@@ -6,7 +6,19 @@
 #include <string.h>
 
 typedef struct { uint64_t hash; uint32_t peak_ms, sessions; } pw_cost;
-typedef struct { pw_cost cost; unsigned used; size_t starter_offset; } pw_entry;
+typedef struct { pw_cost cost; unsigned used, built; size_t starter_offset; } pw_entry;   // built: made on this device before (a cost entry loaded with the pipeline cache read back, or made this run); the prewarm pick reads it
+
+static inline uint64_t vka_pw_min_sessions(uint32_t max_sessions, int pct) {
+    uint64_t sessions = pct > 0 ? (uint64_t)max_sessions * pct / 100 : 0;
+    return sessions ? sessions : 1;
+}
+
+// cost NULL: never made on this device (a fresh install's seed and starter keys, another driver's list), so its first use would be a full compile, not a
+// pipeline cache hit: it is made ahead once, and from then on its cost entry (sessions 0 until gameplay asks for it) decides
+static inline int vka_pw_saver_keep(int saver, const pw_cost *cost, uint64_t min_sessions, uint32_t min_ms, int heavy, int required) {
+    // (the cost rule only for recipes gameplay asked for: a never-requested one's peak is its first, cold build; its next is a cache hit)
+    return !saver || required || heavy || !cost || cost->sessions >= min_sessions || (cost->sessions && cost->peak_ms >= min_ms);
+}
 
 static inline int vka_pw_measure(pw_entry *entry, uint64_t cost_ns, int requested) {
     uint64_t ms = cost_ns / 1000000ull;

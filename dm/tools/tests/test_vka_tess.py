@@ -36,6 +36,7 @@ static int enabled = 1, nvn2, warnings;
 #define VRED_ONCE(...) do { static int seen; if (!seen++) warnings++; } while (0)
 #define vka_nvn2() nvn2
 #define vka_shader_module(s, variant) ((VkShaderModule)(s))
+#define vka_shader_module_id(m) ((uint64_t)(uintptr_t)(m))
 #define vka_shader_pin(...) ((void)0)
 #define vka_tf_shader(...) 0
 #define vka_tf_module(...) VK_NULL_HANDLE
@@ -124,8 +125,8 @@ int main(void) {
         gpl_parts g;
         gpl_keys(&p, &k, &g);
         assert(g.npre == 4 && g.fs->stage == VK_SHADER_STAGE_FRAGMENT_BIT);
-        for (int j = 0; j < i; j++) assert(memcmp(&saved[j], &g.pk, sizeof g.pk));
-        saved[i] = g.pk;
+        for (int j = 0; j < i; j++) assert(memcmp(&saved[j], &g.key.pre, sizeof g.key.pre));
+        saved[i] = g.key.pre;
         record.key[3] = 0; assert(!vka_pw_rec_ok(&record, (uint8_t *)&k)); record.key[3] = 4;
         k.patch_cp = 0; assert(!vka_pw_rec_ok(&record, (uint8_t *)&k));
     }

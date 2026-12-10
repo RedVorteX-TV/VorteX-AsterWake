@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
   "name": "Turnip_944ddb8_aw_oqnowfi",
-  "description": "Turnip_944ddb8_aw without the wait for idle after each occlusion query end (TU_OQ_NO_WFI on; =0 puts it back). Risky test build: about 3-4.5 ms less GPU time a frame in Ocarina's field, but it hung the GPU ~35 s into a walk (2026-11-30).",
+  "description": "Turnip_944ddb8_aw without the wait for idle after each occlusion query end (TU_OQ_NO_WFI on; =0 puts it back): about 3-4.5 ms less GPU time a frame in Ocarina's field. Pipeline cache entries stay in the host's mapped file until a pipeline asks for them (pcache-ref.patch).",
   "author": "Mesa contributors; Asterwake build",
   "packageVersion": "1",
   "vendor": "Mesa",
-  "driverVersion": "27.0.0-devel-944ddb8-aw-quickcap-oqnowfi",
+  "driverVersion": "27.0.0-devel-944ddb8-aw-quickcap-oqnowfi-pcref",
   "minApi": 28,
   "libraryName": "libvulkan_freedreno.so"
 }

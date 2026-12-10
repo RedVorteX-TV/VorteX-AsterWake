@@ -75,7 +75,7 @@ int main(void) {
     vka_mh b = {0};
     CHECK(vka_mh_put(&b, 41, &drop) == 41 && !drop && vka_mh_has(&b), "the first module is the slot's");
     CHECK(vka_mh_put(&b, 42, &drop) == 41 && drop == 42, "a second thread's module loses and is the caller's to destroy");
-    CHECK(vka_mh_put(&b, 41, &drop) == 41 && !drop, "the same module twice destroys nothing");
+    CHECK(vka_mh_put(&b, 41, &drop) == 41 && drop == 41, "a second creation with the same driver handle still needs a destroy");
     CHECK(vka_mh_get(&b, &out) == 1 && out == 41, "held: answered with the module");
     CHECK(vka_mh_take(&b) == 41 && vka_mh_take(&b) == 0, "taken once for destroying");
     CHECK(vka_mh_get(&b, &out) == 0 && out == 0 && vka_mh_has(&b), "given back: make it again, and it still counts as a module of its own");

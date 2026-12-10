@@ -39,7 +39,8 @@ VkCommandBuffer vka_rp_cb(void) { return g_cb; }
 typedef struct { int kind; uint32_t mode, v, type; uint64_t addr, q0, q1; } pop;   // kind 1 event, 2 counter report, 3 frame span, 4 report marker (DM_VK_RC_LOG), 5 counted samples-passed report, 6 occlusion queries given back unread (q0..q1: their sequence numbers), 7 completion time (the tick's measure, DM_VK_TSCAL; q0: the slot + 1)
 static pop *g_post; static int g_npost, g_postcap;
 static uint64_t g_frame, g_stat_ops, g_stat_draws, g_stat_skipped;
-static int g_origin_ll = 1, g_queue_origin_ll = 1, g_depth_zero;
+static int g_origin_ll = 1, g_queue_origin_ll = 1;
+static _Atomic int g_depth_zero;
 _Atomic int vka_synclog_n;   // DM_VK_SYNCLOG: lines left (mtl_wait)
 #define g_synclog vka_synclog_n
 static double ms_now(void) { return (now_ns() % 1000000000000ull) / 1e6; }
@@ -783,8 +784,13 @@ static int replay_begin_buffer(VkCommandBuffer cb) {
 }
 static int g_sub_cont;
 void vka_rp_sub_cont(int on) { g_sub_cont = on != 0; }
+// The fence of the submission whose vka_rp_sub_begin comes next (the replay worker sets it: vka_rp_next_fence) and the one the latest begin took (vka_rp_prep_fence,
+// for its prepare). g_cur_fence is no help there: 0 after the last commit, or a parked submission's (vka_worker.c qs_run_cb). 0 = not known: inline recording takes its fence at the commit
+static uint64_t g_next_fence, g_prep_fence;
+void vka_rp_next_fence(uint64_t f) { g_next_fence = f; }
+uint64_t vka_rp_prep_fence(void) { return g_prep_fence; }
 void vka_rp_sub_begin(void) {
-    int cont = g_sub_cont; g_sub_cont = 0;
+    int cont = g_sub_cont; g_sub_cont = 0; g_prep_fence = g_next_fence; g_next_fence = 0;
     uint64_t tb0 = now_ns();
     vka_perf_thread(0); vka_ctl_sub();
     // DM_VK_PART_SERIAL=1 (live; a diagnostic, slow): the queue idle before each submission and each continuation of one is recorded, so the GPU never runs while the

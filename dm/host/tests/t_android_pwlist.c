@@ -153,8 +153,32 @@ static void test_priority(void) {
     CHECK(vka_pw_score(999, 0) == 0, "speculative-only builds have no demand");
     CHECK(vka_pw_score(UINT32_MAX, UINT32_MAX) > UINT32_MAX, "large scores do not wrap");
 }
+
+static void test_saver_priority(void) {
+    uint64_t sessions = vka_pw_min_sessions(177, 12);
+    CHECK(sessions == 21, "the relative session threshold rounds down");
+    pw_cost cheap = {.peak_ms = 2, .sessions = 20};
+    pw_cost frequent = {.peak_ms = 2, .sessions = 21};
+    CHECK(!vka_pw_saver_keep(1, &cheap, sessions, 50, 0, 0), "a cheap recipe below the threshold waits for use");
+    CHECK(vka_pw_saver_keep(1, &frequent, sessions, 50, 0, 0), "a recipe at the session threshold is prewarmed");
+    CHECK(vka_pw_min_sessions(0, 12) == 1 && vka_pw_min_sessions(177, 0) == 1, "the threshold is at least one");
+    pw_cost first = {.peak_ms = 2, .sessions = 1};
+    CHECK(vka_pw_saver_keep(1, &first, vka_pw_min_sessions(7, 12), 50, 0, 0), "a new device prewarms a recipe played once");
+    pw_cost slow = {.peak_ms = 50, .sessions = 1};
+    CHECK(vka_pw_saver_keep(2, &slow, sessions, 50, 0, 0), "Strong also prewarms a recipe at the cost threshold");
+    CHECK(vka_pw_saver_keep(1, NULL, sessions, 50, 1, 0), "a heavy shader needs no cost entry");
+    CHECK(vka_pw_saver_keep(1, NULL, sessions, 50, 0, 1), "a required recipe needs no cost entry");
+    CHECK(vka_pw_saver_keep(1, NULL, sessions, 50, 0, 0), "a recipe never made on this device is made ahead once (its first use would be a full compile)");
+    pw_cost built0 = {.hash = 1, .peak_ms = 3, .sessions = 0};
+    CHECK(!vka_pw_saver_keep(1, &built0, sessions, 50, 0, 0), "a cheap recipe made here before but never requested waits for use");
+    pw_cost slow0 = {.hash = 2, .peak_ms = 900, .sessions = 0};
+    CHECK(!vka_pw_saver_keep(1, &slow0, sessions, 50, 0, 0), "a slow recipe never requested waits too: its next build is a cache hit");
+    CHECK(vka_pw_saver_keep(0, NULL, sessions, 50, 0, 0) && vka_pw_saver_keep(0, &cheap, sessions, 50, 0, 0), "saver off admits every recipe");
+    CHECK(vka_pw_min_sessions(UINT32_MAX, 100) == UINT32_MAX, "the percentage multiplication does not wrap");
+}
+
 int main(void) {
-    test_priority(); test_records(); test_compute_images(); test_file(); test_seeds();
+    test_priority(); test_saver_priority(); test_records(); test_compute_images(); test_file(); test_seeds();
     if (g_fail) { printf("t_android_pwlist: %d failures\n", g_fail); return 1; }
     printf("t_android_pwlist: ok\n");
     return 0;

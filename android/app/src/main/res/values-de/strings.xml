@@ -115,7 +115,7 @@
     <string name="home_added_to_name">Zu %1$s hinzugefügt</string>
     <string name="home_companion_added">%1$s bleibt als eigene Datei neben dem Spiel, als dessen Update und DLC. Das Spiel läuft in der vorbereiteten Version, bis du es erneut vorbereitest: Das erstellt den Code der neuesten Version und verwendet die bereits übersetzten Shader weiter. Spielstände bleiben.</string>
     <string name="thor_driver_stock">Turnip 944ddb8 · Mesa unverändert</string>
-    <string name="thor_driver_oq">Turnip 944ddb8 · Asterwake, ohne Abfrage-Wartezeiten (riskant)</string>
+    <string name="thor_driver_oq">Turnip 944ddb8 · Asterwake, ohne Abfrage-Wartezeiten</string>
     <string name="thor_driver_sparse">Turnip 944ddb8 · Asterwake, Sparse-Texturen (Test)</string>
     <string name="home_lossless_dll_installed">Lossless.dll installiert</string>
     <string name="home_more">Mehr</string>
@@ -381,9 +381,6 @@
     <string name="game_position_this_screen">Position (dieser Bildschirm)</string>
     <string name="game_press_l_r">L + R drücken</string>
     <string name="game_ram_saver">RAM-Sparer</string>
-    <string name="game_ram_saver_strong">RAM-Sparer: Stark</string>
-    <string name="game_ram_saver_strong_off">Wie RAM-Sparer</string>
-    <string name="game_ram_saver_strong_on">Noch weniger RAM: die zwei feinsten Texturstufen entfallen (eine Textur behält ein Sechzehntel), ein Textur-Cache von einem Sechstel des RAMs, jeweils nur eine Hintergrund-Pipeline. Enthält den RAM-Sparer; Frame Generation wird nicht für dich eingeschaltet</string>
     <string name="game_recommended_for_this_phone">Empfohlen für dieses Handy</string>
     <string name="game_remove_picked">Ausgewählte entfernen…</string>
     <string name="game_remove_ticked">Markierte entfernen</string>
@@ -411,8 +408,12 @@
     <string name="game_stop_the_game_2">Spiel beenden?</string>
     <string name="game_switch_2_edition">Switch 2 Edition</string>
     <string name="game_target_frame_rate">Ziel-Bildrate</string>
-    <string name="game_texture_data_in_a_file">Texturdaten in einer Datei (braucht GBs frei), kleinerer Textur-Cache, nahe Texturen etwas weicher</string>
-    <string name="game_texture_data_in_compressed_ram">Texturdaten im komprimierten RAM</string>
+    <string name="game_texture_data_in_a_file">Hält das Spiel unter etwa 70 % des RAMs (etwa 8 GB bei Handys mit 12 GB, 5 GB bei Handys mit 8 GB): kleinerer Textur-Cache, mehr Textur-Uploads, jeweils nur eine Hintergrund-Pipeline</string>
+    <string name="game_texture_data_in_compressed_ram">Textur-Cache so groß, wie der freie RAM es zulässt</string>
+    <string name="game_texture_detail">Texturdetails</string>
+    <string name="game_texture_full">Voll</string>
+    <string name="game_texture_softest">Am weichsten</string>
+    <string name="game_texture_detail_note">Weicher lässt bei großen Texturen die feinste Stufe weg: weniger Ruckler beim Laden neuer Gebiete, aus der Nähe etwas weicher. Voll behält alle Stufen, Am weichsten lässt zwei weg</string>
     <string name="game_the_game_ends_unsaved_progress">Das Spiel wird beendet; nicht gespeicherter Fortschritt geht verloren. Das Log bleibt für „Log teilen“.</string>
     <string name="game_the_game_s_own">Das Eigene des Spiels</string>
     <string name="game_the_game_will_follow_global">Das Spiel folgt den globalen Einstellungen. Zeilen für die zusätzliche Umgebung bleiben erhalten.</string>

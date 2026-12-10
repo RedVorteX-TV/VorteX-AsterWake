@@ -90,9 +90,8 @@ static inline int vkpg_hold(int on, int threads, int done, uint64_t held_ns, int
     if (limit_s > 0 && held_ns >= (uint64_t)limit_s * 1000000000ull) return VKPG_HOLD_LIMIT;
     return VKPG_HOLD_ON;
 }
-// The gate's cap while the hold runs: DM_VK_PREPARE_SLOTS (prep) when more than the usual cap, if raise (not RAM saver Strong; on Turnip only when the switch is set:
-// its one-at-a-time cap stays, vkpg_cap_default)
-static inline int vkpg_hold_cap(int cap, int holding, int raise, int prep) { return holding && raise && prep > cap ? prep : cap; }
+// The gate's cap while the hold runs: DM_VK_PREPARE_SLOTS (prep) when more than the usual cap, on every driver
+static inline int vkpg_hold_cap(int cap, int holding, int prep) { return holding && prep > cap ? prep : cap; }
 
 // The asynchronous threads' queue (vka_pso.c as_main): which job a thread takes next. Turnip compiles a library part of most shaders in tens of milliseconds and of a
 // few in 1.6-3.8 s (Ocarina of Time's Castle Town market, cold: 58 of ~270 libraries took 120 of 125 s of library time, pixel shaders of 99-130 KB SPIR-V and vertex

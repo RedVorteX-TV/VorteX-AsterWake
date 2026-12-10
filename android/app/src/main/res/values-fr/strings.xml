@@ -115,7 +115,7 @@
     <string name="home_added_to_name">Ajouté à %1$s</string>
     <string name="home_companion_added">%1$s reste un fichier à part à côté du jeu, comme sa mise à jour et son DLC. Le jeu lance la version pour laquelle il est préparé jusqu’à une nouvelle préparation : elle construit le code de la version la plus récente et réutilise les shaders déjà traduits. Les sauvegardes restent.</string>
     <string name="thor_driver_stock">Turnip 944ddb8 · Mesa d’origine</string>
-    <string name="thor_driver_oq">Turnip 944ddb8 · Asterwake, sans attente des requêtes (risqué)</string>
+    <string name="thor_driver_oq">Turnip 944ddb8 · Asterwake, sans attente des requêtes</string>
     <string name="thor_driver_sparse">Turnip 944ddb8 · Asterwake, textures creuses (test)</string>
     <string name="home_lossless_dll_installed">Lossless.dll installé</string>
     <string name="home_more">Plus</string>
@@ -382,9 +382,6 @@
     <string name="game_position_this_screen">Position (cet écran)</string>
     <string name="game_press_l_r">Appuyez sur L + R</string>
     <string name="game_ram_saver">Économiseur de RAM</string>
-    <string name="game_ram_saver_strong">Économiseur de RAM : fort</string>
-    <string name="game_ram_saver_strong_off">Comme l\'économiseur de RAM</string>
-    <string name="game_ram_saver_strong_on">Encore moins de RAM : les deux niveaux de texture les plus fins sont omis (une texture en garde un seizième), cache de textures d\'un sixième de la RAM, un pipeline en arrière-plan à la fois. Inclut l\'économiseur de RAM ; la génération d\'images n\'est pas activée d\'office</string>
     <string name="game_recommended_for_this_phone">Recommandé pour ce téléphone</string>
     <string name="game_remove_picked">Retirer la sélection…</string>
     <string name="game_remove_ticked">Retirer les éléments cochés</string>
@@ -412,8 +409,12 @@
     <string name="game_stop_the_game_2">Arrêter le jeu ?</string>
     <string name="game_switch_2_edition">Switch 2 Edition</string>
     <string name="game_target_frame_rate">Cadence d\'images cible</string>
-    <string name="game_texture_data_in_a_file">Données de textures dans un fichier (demande des Go libres), cache de textures plus petit, textures de près un peu moins nettes</string>
-    <string name="game_texture_data_in_compressed_ram">Données de textures dans la RAM compressée</string>
+    <string name="game_texture_data_in_a_file">Garde le jeu sous environ 70 % de la RAM du téléphone (environ 8 Go sur un téléphone de 12 Go, 5 Go sur un de 8 Go) : cache de textures plus petit, transferts de textures plus fréquents, un seul pipeline en arrière-plan à la fois</string>
+    <string name="game_texture_data_in_compressed_ram">Cache de textures aussi grand que le permet la RAM libre</string>
+    <string name="game_texture_detail">Détail des textures</string>
+    <string name="game_texture_full">Complet</string>
+    <string name="game_texture_softest">Le plus doux</string>
+    <string name="game_texture_detail_note">Plus doux omet le niveau le plus fin des grandes textures : moins de saccades au chargement de nouvelles zones, un peu moins net de près. Complet garde tous les niveaux, Le plus doux en omet deux</string>
     <string name="game_the_game_ends_unsaved_progress">Le jeu se termine ; la progression non enregistrée est perdue. Le journal reste pour Partager le journal.</string>
     <string name="game_the_game_s_own">Celui du jeu</string>
     <string name="game_the_game_will_follow_global">Le jeu suivra les paramètres globaux. Les lignes d\'environnement supplémentaire sont conservées.</string>

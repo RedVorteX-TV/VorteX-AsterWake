@@ -278,9 +278,6 @@ static int init_once(void) {
     VKA_DEVICE_FNS(D)
 #undef D
     void vka_hostmem_install(void); vka_hostmem_install();   // the live objects counted (vka_hostmem.c): first, so the wrappers below call through it
-    fp_wrap_compiles();
-    vka_shader_i64_hook();   // (under the pool reads' hook: every module the host makes, its variants and the rewrites above it included, is lowered last)
-    vka_shader_pfb_hook();   // (over the FPCR wrapper: the module it makes is the rewritten one)
     if (!vk.vkMapMemory2KHR) vk.vkMapMemory2KHR = (PFN_vkMapMemory2KHR)vk.vkGetDeviceProcAddr(V.dev, "vkMapMemory2");   // core in 1.4
     if (!vk.vkUnmapMemory2KHR) vk.vkUnmapMemory2KHR = (PFN_vkUnmapMemory2KHR)vk.vkGetDeviceProcAddr(V.dev, "vkUnmapMemory2");
     if (!vk.vkMapMemory2KHR || !vk.vkUnmapMemory2KHR) V.placed = V.placed_range = 0;
@@ -334,6 +331,10 @@ static int init_once(void) {
       V.gpl = want && x_gpl && fgpl.graphicsPipelineLibrary && pgpl.graphicsPipelineLibraryFastLinking;
       VLOGQ(dev, "graphics pipeline libraries: %s", V.gpl ? "on (a pipeline the cache lacks is linked from stage libraries, the optimized one is made in the background; DM_VK_GPL=0 off)"
            : !x_gpl ? "not on this device" : !fgpl.graphicsPipelineLibrary ? "extension without the feature" : !pgpl.graphicsPipelineLibraryFastLinking ? "no fast linking" : "off (DM_VK_GPL=0)"); }
+    if (V.gpl) vka_shader_module_id_hook();   // below the rewrites, including the pool reads' twins
+    fp_wrap_compiles();
+    vka_shader_i64_hook();   // (under the pool reads' hook: every module the host makes, its variants and the rewrites above it included, is lowered last)
+    vka_shader_pfb_hook();   // (over the FPCR wrapper: the module it makes is the rewritten one)
     V.placed_align = pmp.minPlacedMemoryMapAlignment ? pmp.minPlacedMemoryMapAlignment : 4096; V.max_alloc = pm3.maxMemoryAllocationSize;
     V.max_push = V.push_desc ? ppd.maxPushDescriptors : 0;
     if (V.tb_align) { V.tb_align_u = p13.uniformTexelBufferOffsetAlignmentBytes; V.tb_align_s = p13.storageTexelBufferOffsetAlignmentBytes;

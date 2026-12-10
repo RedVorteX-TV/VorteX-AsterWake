@@ -13,7 +13,7 @@ typedef struct vka_memu_sh {
     int state;                       // 1 usable, -1 refused (logged once)
     vka_memu_layout L;
     uint32_t nsb;                    // its storage buffer descriptors (with the emulation's two: within maxPerStageDescriptorStorageBuffers)
-    dmsh_vk_entry ce, ve[2];         // the entries of its compute form (the stage compute) and of its vertex shaders (no binding; by vertex order)
+    dmsh_vk_entry ve[2];             // vertex shader entries by vertex order
     struct vka_shader *cs[2][2], *vs[2];   // by GL depth, then vertex order (DM_VK_MESH_EMU_SOA: 1 component-major); the vertex shaders by vertex order
 } vka_memu_sh;
 #define VKA_MEMU_KEY_CS 0x4d454d555f43535full   // a compute form's key: the shader's key XOR this (XOR VKA_MEMU_KEY_GL for GL depth): no library key
@@ -31,6 +31,12 @@ static inline uint64_t vka_memu_tag(int i) {
 }
 vka_memu_sh *vka_memu_of(struct vka_shader *s);                 // NULL: s cannot be drawn through compute (logged)
 struct vka_shader *vka_memu_cs_of(struct vka_shader *s, int gl, int soa);   // its compute form (soa: component-major, a mesh shader's only), NULL = not made (logged)
+struct vka_lyh;
+struct vka_shader *vka_memu_parent_open(uint64_t key, struct vka_lyh **held);
+void vka_memu_parent_close(struct vka_shader *s, struct vka_lyh *held);
+unsigned vka_memu_orders(struct vka_shader *s);   // feasible arena orders for prediction (bit 0 vertex-major, bit 1 component-major)
+struct vka_shader *vka_memu_trial_cs(struct vka_shader *s, int form);   // private to one prediction
+void vka_memu_free_cs(struct vka_shader *s);
 struct vka_shader *vka_memu_vs_of(struct vka_shader *s, int soa);         // its vertex shader (a mesh shader's), NULL = not made
 struct vka_shader *vka_memu_by_key(uint64_t key);                // a compute form or vertex shader by its key (the prewarm list), NULL = none
 // 0 when the generated vertex shader vs (vka_memu_vs_of) leaves an input of pixel shader fs unwritten, a pipeline Vulkan does not allow (VUID-RuntimeSpirv-OpEntryPoint-08743;

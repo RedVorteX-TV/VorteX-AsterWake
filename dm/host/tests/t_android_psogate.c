@@ -102,8 +102,10 @@ int main(void) {
         CHECK(vkpg_hold(1, 4, 1, 89 * s, 90, 0, 0) == VKPG_HOLD_ON && vkpg_hold(1, 4, 1, 90 * s, 90, 0, 0) == VKPG_HOLD_LIMIT, "a limit set: the game goes on when it passes");
         CHECK(vkpg_hold(1, 4, 1, s, 0, 1, 0) == VKPG_HOLD_STALLED, "the threads wait for memory maps that do not come back: the game goes on");
         CHECK(vkpg_hold(1, 4, 1, s, 0, 0, 1) == VKPG_HOLD_LOST, "the device lost: the game goes on");
-        CHECK(vkpg_hold_cap(1, 1, 1, 4) == 4 && vkpg_hold_cap(1, 1, 0, 4) == 1 && vkpg_hold_cap(1, 0, 1, 4) == 1 && vkpg_hold_cap(6, 1, 1, 4) == 6,
-              "the hold raises the cap to DM_VK_PREPARE_SLOTS only while it runs and when allowed (Turnip keeps 1 unless the switch is set)");
+        CHECK(vkpg_hold_cap(1, 1, 8) == 8 && vkpg_hold_cap(VKPG_CAP, 1, 2) == VKPG_CAP,
+              "Strong uses the driver and prepare slots during the boot hold");
+        CHECK(vkpg_hold_cap(1, 0, 8) == 1 && vkpg_hold_cap(6, 1, 4) == 6,
+              "after the hold Strong defaults to one; an explicit cap above the prepare slots also holds during boot");
     }
 
     // Ocarina of Time's Castle Town market on Turnip, cold (run2-tu, 2026-11-11), in ticks of 10 ms: 552 pipelines queued within a few seconds, 58 of their libraries slow

@@ -15,12 +15,15 @@ static const vka_shlib *pw_library(vka_lyh **held) {
 // pipelines were compiled at its first draw (0.3.45-aw36, Ocarina of Time's rewritten raw-load vertex shaders: 5 to 7 pipelines and 3 to 9 s in one frame in Castle Town).
 // NULL = the kept library's shader is the one played (no sampled keep, the layer lacks the key or has the same bytes), or the layer's was refused.
 // Not covered: a program that lacks a stage in the kept library takes every stage the layer has, also of the same bytes; a prewarm record is resolved a key at a time
+static int pw_layer_differs(const vka_shlib *layer, const dmsh_vk_entry *e, const dmsh_vk_entry *main_entry) {
+    return vka_kept_layer_wins(g_kept, 0, 1, vka_shlib_entry_hash(layer, e) == vka_shlib_entry_hash(&g_lib, main_entry));
+}
 static vka_shader *pw_layer_shader(uint64_t key) {
     if (g_kept != VKA_KEPT_SAMPLED) return NULL;
     const dmsh_vk_entry *mk = vka_shlib_find(&g_lib, key);
     vka_lyh *LH = mk ? vka_ly_get(&g_ly) : NULL;
     const dmsh_vk_entry *en = LH ? vka_shlib_find(LH->obj, key) : NULL;
-    vka_shader *s = en && vka_kept_layer_wins(g_kept, 0, 1, vka_shlib_entry_hash(LH->obj, en) == vka_shlib_entry_hash(&g_lib, mk)) ? layer_make(LH->obj, key) : NULL;
+    vka_shader *s = en && pw_layer_differs(LH->obj, en, mk) ? layer_make(LH->obj, key) : NULL;
     vka_ly_put(&g_ly, LH);
     return s;
 }
@@ -85,4 +88,24 @@ int vka_predict_stage(uint64_t key) {
     int stage = e ? vka_nvn_stage(e->stage) : -1;
     vka_ly_put(&g_ly, h);
     return stage;
+}
+
+// A private parent for a prediction. Borrow the selected library and build the same corrected binding records as play.
+// Compute conversion needs neither a live parent module nor a constant buffer. The caller releases the borrow after using the derived shader.
+vka_shader *vka_memu_parent_open(uint64_t key, vka_lyh **held) {
+    const vka_shlib *lib = pw_library(held);
+    const dmsh_vk_entry *e = lib ? vka_shlib_find(lib, key) : NULL;
+    if (lib == &g_lib && (!e || g_kept == VKA_KEPT_SAMPLED)) {
+        *held = vka_ly_get(&g_ly);
+        const vka_shlib *layer = *held ? (*held)->obj : NULL;
+        const dmsh_vk_entry *le = layer ? vka_shlib_find(layer, key) : NULL;
+        if (le && (!e || pw_layer_differs(layer, le, e))) { e = le; lib = layer; }
+    }
+    vka_shader *s = e && (e->stage == DMSH_VK_STAGE_MS || e->stage == DMSH_VK_STAGE_TS) ? make_new(lib, key, 1) : NULL;
+    if (s && !s->bad) return s;
+    free(s); vka_ly_put(&g_ly, *held); *held = NULL;
+    return NULL;
+}
+void vka_memu_parent_close(vka_shader *s, vka_lyh *held) {
+    free(s); vka_ly_put(&g_ly, held);
 }

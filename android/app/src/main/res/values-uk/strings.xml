@@ -115,7 +115,7 @@
     <string name="home_added_to_name">Додано до %1$s</string>
     <string name="home_companion_added">%1$s лишається окремим файлом поруч із грою, як її оновлення та DLC. Гра працює у підготовленій версії, доки ви не підготуєте її знову: це збере код найновішої версії та повторно використає вже перекладені шейдери. Збереження лишаються.</string>
     <string name="thor_driver_stock">Turnip 944ddb8 · незмінна Mesa</string>
-    <string name="thor_driver_oq">Turnip 944ddb8 · Asterwake, без очікування запитів (ризиковано)</string>
+    <string name="thor_driver_oq">Turnip 944ddb8 · Asterwake, без очікування запитів</string>
     <string name="thor_driver_sparse">Turnip 944ddb8 · Asterwake, розріджені текстури (тест)</string>
     <string name="home_lossless_dll_installed">Lossless.dll встановлено</string>
     <string name="home_more">Більше</string>
@@ -383,9 +383,6 @@
     <string name="game_position_this_screen">Позиція (цей екран)</string>
     <string name="game_press_l_r">Натисніть L + R</string>
     <string name="game_ram_saver">Економія ОЗП</string>
-    <string name="game_ram_saver_strong">Економія ОЗП: сильна</string>
-    <string name="game_ram_saver_strong_off">Те саме, що й економія ОЗП</string>
-    <string name="game_ram_saver_strong_on">Ще менше ОЗП: пропускаються два найдрібніші рівні текстур (текстура зберігає одну шістнадцяту), кеш текстур — одна шоста ОЗП, один фоновий конвеєр за раз. Включає економію ОЗП; генерація кадрів автоматично не вмикається</string>
     <string name="game_recommended_for_this_phone">Рекомендовано для цього телефона</string>
     <string name="game_remove_picked">Видалити обране…</string>
     <string name="game_remove_ticked">Видалити позначене</string>
@@ -413,8 +410,12 @@
     <string name="game_stop_the_game_2">Зупинити гру?</string>
     <string name="game_switch_2_edition">Switch 2 Edition</string>
     <string name="game_target_frame_rate">Цільова частота кадрів</string>
-    <string name="game_texture_data_in_a_file">Дані текстур у файлі: потрібні вільні ГБ</string>
-    <string name="game_texture_data_in_compressed_ram">Дані текстур у стисненій ОЗП</string>
+    <string name="game_texture_data_in_a_file">Тримає гру нижче приблизно 70 % ОЗП телефона (близько 8 ГБ на телефоні з 12 ГБ, 5 ГБ на телефоні з 8 ГБ): менший кеш текстур, частіше завантаження текстур, лише один фоновий конвеєр за раз</string>
+    <string name="game_texture_data_in_compressed_ram">Кеш текстур настільки великий, наскільки дозволяє вільна ОЗП</string>
+    <string name="game_texture_detail">Деталізація текстур</string>
+    <string name="game_texture_full">Повна</string>
+    <string name="game_texture_softest">Найм\'якше</string>
+    <string name="game_texture_detail_note">М\'якше пропускає найдетальніший рівень великих текстур: менше підвисань під час завантаження нових місць, зблизька трохи м\'якше. Повна зберігає всі рівні, Найм\'якше пропускає два</string>
     <string name="game_the_game_ends_unsaved_progress">Гру буде завершено; незбережений прогрес втратиться. Лог залишиться для «Надіслати лог».</string>
     <string name="game_the_game_s_own">Власна частота гри</string>
     <string name="game_the_game_will_follow_global">Гра використовуватиме глобальні налаштування. Додаткові змінні оточення залишаться.</string>

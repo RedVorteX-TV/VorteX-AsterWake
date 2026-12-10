@@ -58,6 +58,8 @@ static void vka_device_lost(const char *why) {
 }
 static int g_pred_on;   // the boot predictor (vka_prediction.inc): off here
 static void pred_files_save(void) {}
+static void pc_map_prefetch(void) {}   // (the mapped file of a by-reference load: none here)
+static void pc_map_release(void) {}
 static int pw_save(void) {
     recipe_calls++;
     assert(vka_cache_replace("cache.keys", "CPU", 3) == 1);
@@ -162,7 +164,7 @@ int main(int argc, char **argv) {
 class CacheLoss(unittest.TestCase):
     def test_open_and_schedule(self):
         text = (VK / 'vka_pso.c').read_text()
-        opening = text[text.index('static void pc_open_once(void) {'):text.index('static void pc_open(void) {')]
+        opening = text[text.index('#define VKA_PC_REF_STYPE'):text.index('static void pc_open(void) {')]
         scheduling = text[text.index('void vka_pso_save(int force) {'):text.index('// Import must distinguish')]
         driver = r'''
 #include <assert.h>
@@ -197,7 +199,10 @@ static int g_pc_persisted, g_sv_up, creates, snapshots, reject;
 static size_t g_pc_size;
 static VkPipelineCache g_pc;
 static vka_pck_stamp g_pck;
-static struct { VkDevice dev; VkPhysicalDeviceProperties props; } V;
+static struct { VkDevice dev; VkPhysicalDeviceProperties props; int driver_id; } V;
+#ifndef MADV_PAGEOUT
+#define MADV_PAGEOUT MADV_DONTNEED   // (Linux only; the test's host may not have it)
+#endif
 static vka_save_queue g_save_queue = VKA_SAVE_QUEUE_INIT;
 static pthread_mutex_t g_save_mu = PTHREAD_MUTEX_INITIALIZER;
 static void pw_load(void) {}
@@ -209,9 +214,15 @@ static void *saver_main(void *a) { return a; }
 static int save_now(void) { snapshots++; return 1; }
 static void vka_compute_report_log(void) {}
 static size_t expect_size;
+static int honour, asked;   // the patched Turnip (android/tools/thor-turnip/pcache-ref.patch): keeps the initial data by reference when asked
 static VkResult create(VkDevice d, const VkPipelineCacheCreateInfo *ci, const VkAllocationCallbacks *a, VkPipelineCache *p) {
     (void)d; (void)a;
     assert(ci->initialDataSize == expect_size);
+    if (ci->pNext) {
+        struct { VkStructureType sType; const void *pNext; uint32_t requested, honoured; } *r = (void *)ci->pNext;
+        assert(r->sType == (VkStructureType)0x41575043 && r->requested && ci->initialDataSize);
+        asked++; if (honour) r->honoured = 1;
+    }
     if (expect_size) {
         assert(((const unsigned char *)ci->pInitialData)[32] == 0x42);
         expect_size = 0;
@@ -229,6 +240,7 @@ static struct { PFN_vkCreatePipelineCache vkCreatePipelineCache; PFN_vkGetPipeli
 int main(int argc, char **argv) {
     assert(argc == 2);
     int mode = atoi(argv[1]);
+    (void)pc_map_prefetch;   // (the save's, stubbed here)
     setenv("DM_VK_PCACHE", "cache", 1);
     vk.vkCreatePipelineCache = dummy_create; vk.vkGetPipelineCacheData = size_query;
     unsigned char b[33] = {0};
@@ -237,12 +249,17 @@ int main(int argc, char **argv) {
     if (mode == 3) b[0] = 64; // Header larger than file.
     if (mode != 1) assert(vka_cache_replace("cache", b, sizeof b) == 1);
     if (mode != 4) assert(vka_cache_replace("cache.lib", "0000000000000001\n", 17) == 1);
-    expect_size = mode == 0 || mode == 2 ? sizeof b : 0; reject = mode == 2;
+    expect_size = mode == 0 || mode == 2 || mode >= 5 ? sizeof b : 0; reject = mode == 2;
+    if (mode >= 5) V.driver_id = VK_DRIVER_ID_MESA_TURNIP;   // 5: a Turnip that keeps the data by reference, 6: one that ignores the request
+    honour = mode == 5;
     pc_open_once();
     g_sv_up = 0; // Exercise the synchronous saver on the test clock.
     assert(g_pc && creates == (reject ? 2 : 1));
-    assert(g_pc_persisted == (mode == 0));
-    assert(g_pc_size == (mode == 0 ? 4096 : 0));   // the driver's size of the cache it accepted: a later save skips one that has not grown
+    assert(g_pc_persisted == (mode == 0 || mode >= 5));
+    assert(g_pc_size == (mode == 0 || mode >= 5 ? 4096 : 0));   // the driver's size of the cache it accepted: a later save skips one that has not grown
+    assert(asked == (mode >= 5));   // asked only of Turnip, and only with data
+    if (mode >= 5) { assert(mode == 5 ? g_pc_map && g_pc_map_len == sizeof b : !g_pc_map); return 0; }   // kept mapped only when the driver says so
+    assert(!g_pc_map);
     vka_pso_save(0);
     if (mode != 0) { assert(snapshots == 1); return 0; } // Cold starts still checkpoint immediately.
     assert(!snapshots);
@@ -262,7 +279,8 @@ int main(int argc, char **argv) {
                             '-I', REPO / 'dm/third_party/vulkan-headers/include', src, '-pthread',
                             '-o', binary], check=True)
             for index, case in enumerate(('warm', 'new cache', 'driver rejects cached data',
-                                          'bad header', 'missing library stamp')):
+                                          'bad header', 'missing library stamp', 'Turnip keeps the file by reference',
+                                          'Turnip ignores the request')):
                 with self.subTest(case=case):
                     folder = root / str(index)
                     folder.mkdir()

@@ -115,7 +115,7 @@
     <string name="home_added_to_name">已添加到 %1$s</string>
     <string name="home_companion_added">%1$s 作为游戏的更新和 DLC，以独立文件保留在游戏旁边。重新准备之前，游戏运行已准备好的版本；重新准备会构建最新版本的代码，并复用已转换的着色器。存档保留。</string>
     <string name="thor_driver_stock">Turnip 944ddb8 · 原版 Mesa</string>
-    <string name="thor_driver_oq">Turnip 944ddb8 · Asterwake，不等待查询（有风险）</string>
+    <string name="thor_driver_oq">Turnip 944ddb8 · Asterwake，不等待查询</string>
     <string name="thor_driver_sparse">Turnip 944ddb8 · Asterwake，稀疏纹理（测试）</string>
     <string name="home_lossless_dll_installed">已安装 Lossless.dll</string>
     <string name="home_more">更多</string>
@@ -380,9 +380,6 @@
     <string name="game_position_this_screen">位置（此屏幕）</string>
     <string name="game_press_l_r">按 L + R</string>
     <string name="game_ram_saver">内存节省</string>
-    <string name="game_ram_saver_strong">内存节省：强力</string>
-    <string name="game_ram_saver_strong_off">与内存节省相同</string>
-    <string name="game_ram_saver_strong_on">进一步减少内存：省略最精细的两级纹理（纹理只保留十六分之一）、纹理缓存为内存的六分之一、一次只在后台编译一个管线。包含内存节省；不会自动开启帧生成</string>
     <string name="game_recommended_for_this_phone">此手机推荐</string>
     <string name="game_remove_picked">移除所选…</string>
     <string name="game_remove_ticked">移除已勾选项</string>
@@ -410,8 +407,12 @@
     <string name="game_stop_the_game_2">停止游戏？</string>
     <string name="game_switch_2_edition">Switch 2 Edition</string>
     <string name="game_target_frame_rate">目标帧率</string>
-    <string name="game_texture_data_in_a_file">纹理数据存放在文件中（需要数 GB 可用空间）、纹理缓存更小、近处纹理略模糊</string>
-    <string name="game_texture_data_in_compressed_ram">纹理数据存放在压缩内存中</string>
+    <string name="game_texture_data_in_a_file">让游戏的内存占用保持在手机内存的约 70 % 以下（12 GB 手机约 8 GB，8 GB 手机约 5 GB）：纹理缓存更小，纹理上传更频繁，后台一次只编译一个管线</string>
+    <string name="game_texture_data_in_compressed_ram">在可用内存允许的范围内尽量扩大纹理缓存</string>
+    <string name="game_texture_detail">纹理细节</string>
+    <string name="game_texture_full">完整</string>
+    <string name="game_texture_softest">最柔和</string>
+    <string name="game_texture_detail_note">更柔和省略大纹理最精细的一级：载入新区域时卡顿更少，近看略微模糊。完整保留所有级别，最柔和省略两级</string>
     <string name="game_the_game_ends_unsaved_progress">游戏将结束；未保存的进度会丢失。日志会保留，可用于“分享日志”。</string>
     <string name="game_the_game_s_own">游戏自带</string>
     <string name="game_the_game_will_follow_global">游戏将跟随全局设置。额外环境变量行会保留。</string>

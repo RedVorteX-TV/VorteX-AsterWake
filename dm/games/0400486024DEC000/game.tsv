@@ -251,3 +251,7 @@ option	DM_MEM_KEEP_MB	Limit background read-ahead	Limits file-backed pool read-a
 option	DM_VK_UNPLACE_ASYNC	Release memory pools in background	Returns freed graphics memory on a worker to reduce hitches (Turnip)	restart
 # Any driver on this GPU: each option's own measurement is in its description above (AYN Thor; README.md "Asterwake on Adreno 740")
 recommend	gpu.vendor=0x5143,gpu.device=0x43050a01	option.DM_VK_PROFILE_EDITS=on	option.DM_VK_MESH_PAYLOAD_DIRECT=on	option.DM_QOS_MAP=on	option.DM_VK_IMG_PARK=on
+# AYN Odin 3 (Adreno 830, 0x44050000) with Turnip (Mesa 26.3.1, the aarch64 Linux host, Balanced power profile, GPU at its 1100 MHz top), Kokiri Forest outdoors at
+# Performance, standing: Skip occlusion counts 44.1-44.5 fps against 28.3-29.9 (GPU-bound: Turnip idles the GPU after each counted query, as on the Thor). GPU occlusion
+# culling alone changed nothing (29.6). The picture is the same (every hidden-object test reads as visible: more draws, no wait) (2026-12-10)
+recommend	gpu.vendor=0x5143,gpu.device=0x44050000,driver.id=18	fps_cap=60	upscaler=sgsr1	option.DM_VK_OCCLUSION=on

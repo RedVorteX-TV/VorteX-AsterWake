@@ -29,7 +29,8 @@ void vka_fps_note(int shown, int generated) {
     atomic_store(&g_pub_out, (uint32_t)(g_out_n / s * 100 + 0.5));
     atomic_store(&g_pub_ft, g_base_n ? (uint32_t)(g_base_ns_sum / g_base_n / 1000) : 0);
     atomic_store(&g_pub_t, t);
-    if (t - g_log_t >= 15000000000ull) {
+    static int every = -1; if (every < 0) { const char *e = getenv("DM_VK_FPS_LOG_S"); every = e && atoi(e) > 0 ? atoi(e) : 15; }   // (tests: a line a second, DM_VK_FPS_LOG_S=1)
+    if (t - g_log_t >= (uint64_t)every * 1000000000ull) {
         g_log_t = t;
         int st = atomic_load(&g_fg_state);
         VLOG("fps: %.1f game frames a second (%.1f ms), %.1f presented%s", g_base_n / s, g_base_n ? g_base_ns_sum / g_base_n / 1e6 : 0.0, g_out_n / s,

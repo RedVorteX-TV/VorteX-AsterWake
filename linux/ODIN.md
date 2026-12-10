@@ -34,7 +34,7 @@ name, so menu entries and Steam shortcuts keep working after an update.
 
 ## What the AppImage does without help
 
-Open it from the desktop (zenity picker; PyQt6 is not on the image):
+Open it from the desktop or from its Steam shortcut `Asterwake` (`launcher_gtk.py`: GTK 4 and libadwaita are on the image; a controller drives it in Game Mode):
 
 - **Prepare a game**: pick the `.nup` (any folder, also an SD card). The first time it downloads the source of its version
   and the pack tools into `~/.local/share/asterwake/packer`; the pack goes to `~/Games/Asterwake/packs/<title ID>` (a link
@@ -56,8 +56,27 @@ system has none; SDL3 is the system's (`/usr/lib64/libSDL3.so.0` copied as the f
   links, once each; `SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD=1`, since an InputPlumber image's built-in pad reaches a
   program only as Steam Input's virtual pad, which SDL ignores unless Steam started it.
 
+- `hle_codec_video.c`, `hle_fpslock.c`: the frame limit stands aside while the game's movie decoder (nn::codec, AV1) gives pictures. At a
+  30 fps cap the title film and the cutscene films ran at half speed (150 pictures in 5 s against 300 at 60), out of step with their
+  sound; with this 300 in 5 s at either cap.
+- `vka_tex.c`: on the Linux host, memory pressure (PSI) no longer lets the image cache evict GPU-written images (`DM_VK_IMG_GPU_PSI`,
+  default 0 here); MemAvailable under 512 MiB does (`DM_VK_IMG_GPU_AVAIL_MB`). An area load's page faults (the game from the SD card,
+  the RAM saver's files) passed the shrink mark with 7 GiB free; four 1280x720 targets and two others went, and the pause menu
+  (inventory, save) that reads them was black: 8 of 13 runs with them gone, 0 of 9 without; forced, black at once.
+
 ## Measured (Ocarina of Time, 2026-12-10)
 
 Settings: `NX_SCENE=performance` (720p window, 3D scene fixed at 540p), SGSR 1, 30 fps cap, RAM saver, `NX_GOVERNOR=0`.
 Intro and its AV1 film: 30.0 fps, frame time p50 33.33 / p95 33.58 ms; lowest MemAvailable 2.4 GB, GPU memory 1.5 GB.
-The 3D world is not measured yet.
+
+Kokiri Forest outdoors, standing, 60 fps cap, ArmadaOS **Balanced** power profile (the GPU at its 1100 MHz top the whole time; in
+power-saver it stops at 832 MHz), 30 one-second samples a run: 27.2-29.9 fps, GPU-bound (a step-by-step GPU profile, `DM_VK_GPUPROF`:
+two 960x540 passes of about 515 draws at 5.7 ms each and two of about 280 at 4.6 ms, of 33 ms). With **Skip occlusion counts**
+(`DM_VK_OCCLUSION=0`) 43.3-44.7 fps over 10 runs, the same picture; GPU occlusion culling (`DM_VK_RC_GPU=1`) alone 29.6; the shader
+options (`DM_VK_PROFILE_EDITS`, `DM_VK_MESH_PAYLOAD_DIRECT`, `DM_VK_RAWLOAD`) 31.0, and their first start rebuilds the pipelines
+(410 s). `TU_DEBUG=sysmem` 29.3, `TU_DEBUG=gmem` 26.2. The profile now recommends Skip occlusion counts on this GPU (`game.tsv`).
+
+Open: in about half the runs the 3D scene goes white outdoors a few seconds after the load and stays white (the HUD is right, the
+scene shows faintly under it: over-exposed); seen with every setting tried. The textures the full-screen passes read have the same
+statistics in white and in right runs (`DM_VK_TEX_STATS`), and no log line tells them apart; `DM_VK_NANSCAN` reports every
+R11G11B10F target as NaN in both, so it does not tell them apart either. Leaving the area and coming back is untested.

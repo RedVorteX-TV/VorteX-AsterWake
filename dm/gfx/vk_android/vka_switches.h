@@ -190,7 +190,8 @@
     X(DM_VK_IMG_DEFICIT,         -1, live, tex, "", 0, "1: under the reserve, half of what MemAvailable lacks comes off the texture cache's limit at each update (never under the working set); 0 off; default -1: on while file-backed pools are counted out") \
     X(DM_VK_IMG_DIAG,            0.0, live, tex, "", 0, "=<s>: the image cache pressure line every s seconds: the cache's limit, its images and working set,...") \
     X(DM_VK_IMG_FB_AVAIL,        1, live, tex, "", 0, "0: the file-backed pools' bytes count as free memory in the texture cache's RAM rule, as before (default 1: counted out of MemAvailable once at least the reserve)") \
-    X(DM_VK_IMG_GPU_AVAIL_MB,    0, live, tex, "", 0, "=<MiB>: GPU-written images unused for 120 frames may be evicted while MemAvailable is under this many MiB") \
+    X(DM_VK_IMG_GPU_AVAIL_MB,    VKS_AT_USE, live, tex, "", 0, "=<MiB>: GPU-written images unused for 120 frames may be evicted while MemAvailable is under this many MiB (default 0 on Android, 512 on the Linux host)") \
+    X(DM_VK_IMG_GPU_PSI,         VKS_AT_USE, live, tex, "", 0, "1 / 0: memory pressure past the shrink mark lets GPU-written images unused for 120 frames go (default 1 on Android, 0 on the Linux host: an area load's page faults pass it there)") \
     X(DM_VK_IMG_GPU_REDRAWN,     1, live, tex, "", 0, "=0: under memory pressure any GPU-written image unused 120 frames may go, also one drawn once (its content is lost: Ocarina's plaid floor); default 1: only one the game draws again before reading") \
     X(DM_VK_IMG_HOLD,            0, live, tex, "", 0, "1: while MemAvailable is under the reserve the texture cache's limit does not rise above the last one") \
     X(DM_VK_IMG_KEEP_FRAMES,     300, live, tex, "", 0, "=<frames>: while the file-backed pools' deficit gives memory back, every image used in the last that many frames stays (default 300)") \

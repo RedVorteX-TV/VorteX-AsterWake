@@ -2387,8 +2387,19 @@ static void img_limit_update(uint64_t cur_frame, vktl_cfg cfg) {   // caller hol
     // The state vktl_pressure_limit gives RAM back in, and so the one vktl_evictable may take a GPU-written image in: the policy's own shrink mark, not a literal. With the
     // pressure term off there is no such state, so the gate stays shut, as the build before this rule had it
     // DM_VK_IMG_GPU_AVAIL_MB=<MiB> (live, default 0 = off): MemAvailable under that many MiB opens the gate as well (vktl_gpu_gate)
-    int ga = VKA_ENV("DM_VK_IMG_GPU_AVAIL_MB", 0), gate_was = g_psi_shrink;
-    g_psi_shrink = env <= 0 && vktl_gpu_gate(&cfg, pressed, in.psi_some10, in.mem_avail, ga > 0 ? (uint64_t)ga << 20 : 0);
+    // On the aarch64 Linux host (NX_LINUX) the pressure term does not open the gate (DM_VK_IMG_GPU_PSI, default 0 there, 1 on Android), and MemAvailable under 512 MiB does
+    // (DM_VK_IMG_GPU_AVAIL_MB's default there). No lmkd ends the game there, and PSI rises past the shrink mark on an area load alone: the major page faults of reading the
+    // game from an SD card and of the file-backed caches (DM_MEM_FILEBACK), with 7 GiB of 11 available and swap free. Ocarina of Time on an AYN Odin 3 (2026-12-10): at the
+    // load after the title, four 1280x720 targets (format 0x3f), a 1920x1080 and a 960x540 one went, judged drawn again (vktl_gpu_redrawn), and the pause menu that reads
+    // them was black from then on (black in 8 of 13 runs with them gone, in 0 of 9 without; forced with DM_VK_IMG_GPU_AVAIL_MB=100000, black at once).
+    // Open: why vktl_gpu_redrawn judged them drawn again; Android keeps the pressure gate
+#ifdef NX_LINUX
+    enum { GPU_PSI_DEF = 0, GPU_AVAIL_DEF = 512 };
+#else
+    enum { GPU_PSI_DEF = 1, GPU_AVAIL_DEF = 0 };
+#endif
+    int ga = VKA_ENV("DM_VK_IMG_GPU_AVAIL_MB", GPU_AVAIL_DEF), gate_was = g_psi_shrink, gpsi = VKA_ENV("DM_VK_IMG_GPU_PSI", GPU_PSI_DEF);
+    g_psi_shrink = env <= 0 && vktl_gpu_gate(&cfg, pressed && gpsi, in.psi_some10, in.mem_avail, ga > 0 ? (uint64_t)ga << 20 : 0);
     if (g_psi_shrink != gate_was) {
         static _Atomic int ngt;
         if (atomic_fetch_add(&ngt, 1) < 512) VLOGQ(tex, "image cache: GPU-written images %s (MemAvailable %.0f MiB, DM_VK_IMG_GPU_AVAIL_MB %d, PSI some avg10 %.1f %%, %llu GPU-written evicted so far)",

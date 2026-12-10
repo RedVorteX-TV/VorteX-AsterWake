@@ -818,12 +818,28 @@ static int fps_limit_start(void) {
     if (atomic_compare_exchange_strong(&g_fps_limit, &was, l)) { g_fps_limit_src = e ? "DM_FPS_LIMIT" : "game profile fps_limit"; if (l) LOGQ(perf, "main: frame limit %d fps (%s)", l, g_fps_limit_src); }
     return atomic_load(&g_fps_limit);
 }
+// A movie decoded by nn::codec (hle_codec_video.c dm_codec_video_playing): a player that takes one picture a game frame plays it at the game's frame rate, so a frame limit
+// below the game's own rate slowed the picture while its sound went on at full speed. The limit stands aside while one plays (the frame step then runs at the game's own
+// cap, fps_target); dm_fps_movie_tick folds the change into the frame step at the first present of each side
+int dm_codec_video_playing(void) __attribute__((weak));
+static _Atomic int g_movie_lift;
 static int limit_raw(void) {
     int l = atomic_load(&g_fps_limit);
     if (profile_configured())
         return profile_main ? fpw_effective_cap(&profile_rows, profile_main, profile_data, l, rd) : 0;
     if (l < 0) l = fps_limit_start();
+    if (atomic_load_explicit(&g_movie_lift, memory_order_relaxed)) return 0;
     return l > 0 ? l : 0;
+}
+void dm_fps_movie_tick(void) {
+    int m = &dm_codec_video_playing && dm_codec_video_playing();
+    if (m == atomic_load_explicit(&g_movie_lift, memory_order_relaxed)) return;
+    atomic_store(&g_movie_lift, m);
+    int l = atomic_load(&g_fps_limit);
+    if (l > 0 && !profile_configured()) {
+        static int n; if (n++ < 16) LOG("main: frame limit %d fps %s", l, m ? "stands aside while a movie plays (its player takes a picture a game frame)" : "back: the movie ended");
+        dm_fps_step_fold();
+    }
 }
 // A game with a frame step (the rewriter's stubs, a state page: loader.c) steps its game time by the vsyncs the host hands it each frame (hle_nvn.c fstep_tick). The limiter
 // alone held such a game's frames to the limit while the game went on stepping by its own interval: Ocarina of Time (0400486024DEC000) kept interval 1 (1/60 s a frame) at
@@ -1015,6 +1031,7 @@ static void frame_clock_tick(void) {
     pthread_mutex_unlock(&lock);
 }
 void dm_fps_lock_tick(void) {
+    dm_fps_movie_tick();
     if (profile_main) profile_tick(limit_raw());
     fps_limit_wait();
     if (frame_clock) frame_clock_tick();

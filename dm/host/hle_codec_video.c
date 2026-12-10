@@ -284,6 +284,12 @@ static void cv_stat_tick(cv_dec *d, uint64_t now) { if (!d->st.t0) d->st.t0 = no
 static int cv_load(const cv_dec *d) { return d->th_ok ? d->nq : d->nheld + d->nq; }
 static int cv_ready_at(const cv_dec *d) { return d->th_ok ? CV_QREADY : CV_READY; }
 static int cv_full_at(const cv_dec *d) { return d->th_ok ? CV_QMAX : CV_HOLD; }
+// A movie through nn::codec is playing while a decoder hands out pictures: the host's frame limit stands aside meanwhile (hle_fpslock.c dm_fps_movie_tick). Ocarina of
+// Time's player takes one picture a game frame (its movies are 60 fps): at the player's 30 fps limit its 60 fps title and story movies ran at half speed with their sound at
+// full speed (DM_CODEC_STATS: 150 pictures in each 5 s at the limit 30, 300 at 60; Odin 3, 2026-12-10). Half a second without a picture ends it, as does Stop, Flush or Finalize
+#define CV_PLAYING_NS 500000000ull
+static _Atomic uint64_t g_cv_pic_ns;
+int dm_codec_video_playing(void) { uint64_t t = atomic_load_explicit(&g_cv_pic_ns, memory_order_relaxed); return t && now_ns() - t < CV_PLAYING_NS; }
 static void drain_from(cv_dec *d, int took, int before) {
     if (before < 0) before = cv_load(d);
     int held0 = d->nheld;
@@ -307,6 +313,7 @@ static void drain_from(cv_dec *d, int took, int before) {
                 free(im->user_priv); im->user_priv = NULL;
                 if (b->pool->img[b->pidx]) cv_img_free(b->pool->img[b->pidx]); b->pool->img[b->pidx] = im; } else cv_img_free(im);
             if (!d->pictures++) LOGQ(codec, "[codec] %s decoder %u: first picture %ux%u into buffer %u", k_cv_name[d->codec], d->id, b->w, b->h, i);
+            atomic_store_explicit(&g_cv_pic_ns, now_ns(), memory_order_relaxed);
         } else { b->w = b->h = 0; b->ts = 0; b->eos = 1; d->eos_pending = 0; }
         if (b->eos) LOGQ(codec, "[codec] %s decoder %u: end of stream after %llu pictures", k_cv_name[d->codec], d->id, (unsigned long long)d->pictures);
         b->filled = 1; b->filled_gen = b->gen; d->seen[i] = 0; d->st.nfill++;
@@ -552,6 +559,7 @@ static Result cv_dec_fin(void *t) {
         pthread_mutex_lock(&d->mu); cv_qwait(d); d->quit = 1; pthread_cond_broadcast(&d->qcv); pthread_mutex_unlock(&d->mu);
         pthread_join(d->th, NULL);   // (th_ok stays set: the last stats line still names the decode thread)
     }
+    atomic_store_explicit(&g_cv_pic_ns, 0, memory_order_relaxed);
     LOGQ(codec, "[codec] %s decoder %u finalized at %.1f s: %llu packets in, %llu pictures out", k_cv_name[d->codec], d->id, dm_rel_s(), (unsigned long long)d->submits, (unsigned long long)d->pictures);
     pthread_mutex_lock(&g_cv_mu); g_cv[d->id - 1] = NULL; pthread_mutex_lock(&d->mu); if (cv_stat_on()) cv_stat_flush(d, now_ns(), " (the last, at Finalize)"); pthread_mutex_unlock(&d->mu); pthread_mutex_unlock(&g_cv_mu);   // no sync handle lookup is still inside
     if (d->codec != CV_H264 && d->codec != CV_AV1 && d->vpx_ok) vpx_codec_destroy(&d->vpx);
@@ -600,6 +608,7 @@ static Result cv_dec_reset(void *t, const char *call) {   // Stop / Flush: pictu
     if (d->th_ok) cv_qwait(d);   // queued packets dropped, a decode running finishes (its pictures given up) before the codec starts over
     for (int i = 0; i < d->nheld; i++) cv_img_free(d->held[i]);
     if (cv_stat_on()) { cv_stat_flush(d, now_ns(), " (to Stop / Flush)"); d->st.last_pic_ns = 0; }
+    atomic_store_explicit(&g_cv_pic_ns, 0, memory_order_relaxed);   // the movie stopped: the frame limit need not wait out CV_PLAYING_NS
     d->nheld = 0; d->eos_pending = 0; d->input_ended = 0; d->stream_pkts = 0; d->ref_pending = 0;
     cv_open(d);
     if (d->event) hle_signal_system_event(d->event);

@@ -5,6 +5,7 @@
 #   Asterwake.AppImage --games           the prepared packs found (title ID, name, pack folder, host here or not)
 #   Asterwake.AppImage --install         menu entries: the picker and one per game found (also listed by Steam's "Add a Non-Steam Game")
 #   Asterwake.AppImage --steam [--close-steam] [title ID ...]   Steam shortcuts for Game Mode, launch options filled in (Steam must be closed)
+#   Asterwake.AppImage --steam-launcher [--close-steam]        a Steam shortcut of the game window itself ("Asterwake")
 #   Asterwake.AppImage --list            title IDs this AppImage has a host for
 #   Asterwake.AppImage --update          update: merge upstream into the fork and build again (an AppImage built on this device)
 #   Asterwake.AppImage --selftest [ID]   the Vulkan self-test of one host (no game needed)
@@ -303,15 +304,22 @@ for f in "${XDG_DATA_HOME:-$HOME/.local/share}"/applications/banananative*.deskt
   rm -f "${f%/*}"/banananative*.desktop; install_entries >/dev/null 2>&1; note "menu entries of the earlier name replaced"; break; done
 
 case "$1" in
-  "") # the game window (launcher.py, PyQt6) where the system has PyQt6; else the zenity picker below
-      if [ $GUI = 1 ] && [ "${NX_ZENITY:-0}" != 1 ] && python3 -c 'import PyQt6.QtWidgets' 2>/dev/null; then
-        NX_APPDIR="$APPDIR" NX_SELF="$SELF" NX_CONF="$CONF" exec python3 "$APPDIR/usr/share/asterwake/launcher.py"
+  "") # the game window: launcher_gtk.py (GTK 4 and libadwaita, a controller drives it; full screen in Game Mode) where the system has them for python3,
+      # else launcher.py (PyQt6), else the zenity picker below. NX_LAUNCHER=qt|zenity picks one
+      if [ $GUI = 1 ] && [ "${NX_ZENITY:-0}" != 1 ] && [ "${NX_LAUNCHER:-}" != zenity ]; then
+        export NX_APPDIR="$APPDIR" NX_SELF="$SELF" NX_CONF="$CONF"
+        [ "${NX_LAUNCHER:-}" != qt ] && python3 -c 'import gi; gi.require_version("Gtk", "4.0"); gi.require_version("Adw", "1"); from gi.repository import Gtk, Adw' 2>/dev/null &&
+          exec python3 "$APPDIR/usr/share/asterwake/launcher_gtk.py"
+        python3 -c 'import PyQt6.QtWidgets' 2>/dev/null && exec python3 "$APPDIR/usr/share/asterwake/launcher.py"
       fi
       if [ $GUI = 1 ]; then pick; set -- "$PICKED"; else usage; echo "Hosts in this AppImage: $(ids | tr '\n' ' ')"; exit 0; fi ;;
   -h|--help) usage; echo "Hosts in this AppImage: $(ids | tr '\n' ' ')"; exit 0 ;;
   --games) games; exit 0 ;;
   --install) install_entries; exit 0 ;;
   --steam) shift; steam_entries "$@"; exit $? ;;
+  --steam-launcher) shift; I="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/256x256/apps"; mkdir -p "$I"
+      [ -f "$APPDIR/asterwake.png" ] && cp "$APPDIR/asterwake.png" "$I/asterwake.png"
+      python3 "$APPDIR/usr/share/asterwake/steam_shortcut.py" "$@" --exe "$SELF" --icon "$I/asterwake.png" --launcher; exit $? ;;
   --write-settings) write_settings; exit 0 ;;
   --list) ids; exit 0 ;;
   --update) [ $GUI = 1 ] || { echo "--update needs a desktop (zenity); from a terminal: linux/appimage/odin-build-appimage.sh in the source checkout"; exit 2; }; update; exit 0 ;;
@@ -391,6 +399,8 @@ if [ "${NX_FRAMEGEN:-0}" = 1 ]; then
   if [ -n "$dll" ] && [ -f "$dll" ]; then setdef DM_LSFG 1; setdef DM_LSFG_DLL "$dll"; setdef DM_LSFG_MULT "${NX_FRAMEGEN_MULT:-2}"; setdef DM_LSFG_FLOW "${NX_FRAMEGEN_FLOW:-75}"
   else note "frame generation asked for, but no Lossless.dll found (NX_FRAMEGEN_DLL)"; fi
 fi
+# Game settings › Fast FP16 shader math (GameActivity.java): the drivers' half-precision switch
+if [ "${NX_FP16:-0}" = 1 ]; then setdef TU_DEBUG fp16; setdef FD_MESA_DEBUG fp16; fi
 if [ "${NX_OVERLAY:-0}" = 1 ]; then export MANGOHUD=1; setdef MANGOHUD_CONFIG "${NX_OVERLAY_CONFIG:-fps,frametime,cpu_temp,gpu_temp,ram,position=top-right}"; fi
 [ -d "$APPDIR/usr/share/asterwake/fonts" ] && setdef DM_FONT_DIR "$APPDIR/usr/share/asterwake/fonts"   # the shared-font stand-ins (Noto Sans, button icons)
 if [ "${NX_GAMESCOPE_WSI:-0}" != 1 ]; then unset ENABLE_GAMESCOPE_WSI; export DISABLE_GAMESCOPE_WSI=1; fi

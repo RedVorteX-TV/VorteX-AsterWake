@@ -1,0 +1,494 @@
+#!/usr/bin/env python3
+# Asterwake's game window for the AppImage on GTK 4 and libadwaita (the system's python3-gobject), made for a handheld: it runs full screen in Steam's Game Mode
+# and a controller drives it (SDL3, the AppImage's own libSDL3: d-pad or left stick moves, A chooses, B goes back, left / right change a setting). The
+# Android launcher's game settings: resolution preset, frame rate cap, upscaler, vegetation, pipelines, the game profile's own options, the recommended
+# settings for this device, the last log; and preparing a game, adding it (or this window) to Steam.
+# AppRun starts it with NX_APPDIR, NX_SELF (the AppImage), NX_CONF (~/.config/asterwake), when the system has GTK 4 and libadwaita for python3.
+#   launcher_gtk.py              the window
+#   launcher_gtk.py --selftest   builds every page without a display loop and prints what it found (for tests)
+# Play ends this window and starts the game in its place (exec), so a Steam shortcut of this window follows the game as its own process.
+import os, re, sys, ctypes, shutil, signal, subprocess
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from launcher_core import *   # noqa: F401,F403 (APPDIR, SELF, CONF, games(), env_read, env_write, ...)
+import launcher_core as core
+import gi
+gi.require_version('Gtk', '4.0'); gi.require_version('Adw', '1')
+from gi.repository import Gtk, Adw, GLib, Gio, Gdk, Pango   # noqa: E402
+
+try:
+    gi.require_version('GLibUnix', '2.0'); from gi.repository import GLibUnix; _signal_add = GLibUnix.signal_add
+except (ValueError, ImportError): _signal_add = GLib.unix_signal_add
+GAME_MODE = bool(os.environ.get('SteamGameId') or os.environ.get('GAMESCOPE_WAYLAND_DISPLAY') or os.environ.get('XDG_CURRENT_DESKTOP', '').lower() == 'gamescope')
+CSS = b"""
+.aw-card { padding: 18px 22px; border-radius: 16px; }
+.aw-name { font-size: 1.45em; font-weight: 700; }
+.aw-ok { color: #3fb950; font-weight: 600; }
+.aw-todo { color: #d29922; font-weight: 600; }
+.aw-bad { color: #f85149; font-weight: 600; }
+.aw-dim { opacity: 0.7; }
+.aw-hint { font-size: 0.95em; opacity: 0.8; padding: 6px 12px; }
+.aw-value { font-weight: 600; }
+.aw-big button, button.aw-big { min-height: 44px; min-width: 150px; font-size: 1.05em; }
+window.aw-gamemode { font-size: 1.15em; }
+row:focus-visible, button:focus-visible { outline: 3px solid @accent_color; outline-offset: -3px; }
+"""
+
+# ---- choices of the settings page: (key, label, help, [(value or None for no line, text)], shown when (pack, game.tsv) → bool)
+def _has(pack, key): return bool(tsv_rows(core.gtsv(pack), key)) if pack else True
+PICTURE = [
+    ('NX_FPS_CAP', 'Frame rate cap', 'The most frames a second the game runs at.', [(None, "The game's own"), ('30', '30 fps'), ('40', '40 fps'), ('45', '45 fps'), ('60', '60 fps')], None),
+    ('DM_VK_PRESENT_SCALE', 'Upscaler', 'How the picture is scaled to the screen.',
+     [(None, 'Default'), ('sgsr1', 'SGSR 1 (sharp)'), ('fsr1', 'FSR 1'), ('bicubic', 'Bicubic'), ('bilinear', 'Bilinear'), ('nearest', 'Nearest')], None),
+    ('DM_OPMODE', 'Console mode', 'How the game thinks it is played. Docked draws more.', [(None, 'Default (handheld)'), ('handheld', 'Handheld'), ('docked', 'Docked (TV)')], None),
+    ('DM_VK_VEGETATION', 'Full vegetation', 'All the grass and leaves. Off is faster.', [(None, 'On'), ('0', 'Off')], lambda p: _has(p, 'mesh_vegetation_cut')),
+    ('DM_VK_STRETCH', 'Stretch to screen', 'Fills the screen instead of keeping the picture shape.', [(None, 'Off'), ('1', 'On')], None),
+    ('NX_OVERLAY', 'Performance overlay', 'fps, frame time and temperatures in a corner (MangoHud).', [(None, 'Off'), ('1', 'On')], None),
+]
+SPEED = [
+    ('DM_VK_PSO_ASYNC', 'Background pipelines', 'New pipelines are made beside the game: fewer stalls, a draw may come a moment late.', [(None, 'Default (off)'), ('2', 'On'), ('0', 'Off')], None),
+    ('DM_VK_PREDICT', 'Predict unseen pipelines', 'Makes pipelines the game is likely to need before it asks.', [(None, 'Off'), ('1', 'On')], None),
+    ('DM_VK_INSTANCE', 'Instanced draws', 'Draws repeated objects in one go.', [(None, 'Default'), ('1', 'On'), ('0', 'Off')], None),
+    ('DM_VK_CLASSIC_RP', 'Classic render passes', 'An older way of grouping draws (a fallback for drivers).', [(None, 'Default'), ('1', 'On'), ('0', 'Off')], None),
+    ('NX_FP16', 'Fast FP16 shader math', 'Half precision where the driver allows it (Turnip). Faster, may show artefacts.', [(None, 'Off'), ('1', 'On')], None),
+    ('DM_XBOX_LABELS', 'Xbox button labels', 'The game shows A/B/X/Y where a Switch has them swapped.', [(None, 'Off'), ('1', 'On')], None),
+]
+DEVICE = [
+    ('DM_MEM_FILEBACK', 'RAM saver', "Keeps part of the game's data in a file instead of in memory.", [(None, 'Default (on)'), ('1', 'On'), ('0', 'Off')], None),
+    ('DM_MEM_FILEBACK_KINDS', 'RAM saver moves', '', [(None, 'Default'), ('shader,texture', 'Shaders and textures'), ('shader', 'Shaders only')], None),
+    ('NX_GOVERNOR', 'CPU speed policy', 'Needs the governor helper (README). "The system\'s own" leaves the power profile alone.',
+     [(None, 'Default (schedutil)'), ('schedutil', 'Balanced (schedutil)'), ('performance', 'Always fastest'), ('0', "The system's own")], None),
+    ('NX_FRAMEGEN', 'Frame generation', "Made-up frames between the game's (Lossless Scaling's Lossless.dll).", [(None, 'Off'), ('1', 'On')], None),
+    ('NX_FRAMEGEN_MULT', 'Frames per game frame', '', [(None, '2x'), ('3', '3x'), ('4', '4x')], None),
+]
+
+# ---- the controller: SDL3's gamepad events, read on the GTK main loop (no SDL window: SDL reads the pads by themselves)
+class Pad:
+    SOUTH, EAST, WEST, NORTH, BACK, GUIDE, START = 0, 1, 2, 3, 4, 5, 6
+    LSHOULDER, RSHOULDER, UP, DOWN, LEFT, RIGHT = 9, 10, 11, 12, 13, 14
+    EV_AXIS, EV_DOWN, EV_UP, EV_ADDED, EV_REMOVED = 0x650, 0x651, 0x652, 0x653, 0x654
+    def __init__(self, on_button):
+        self.on = on_button; self.sdl = None; self.held = {}; self.axes = {}; self.pads = {}
+        os.environ.setdefault('SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD', '1')   # (Steam Input's pad, as AppRun sets it for the game)
+        os.environ.setdefault('SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS', '1')
+        for p in (os.path.join(APPDIR, 'usr/lib/sdl3/libSDL3.so.0'), 'libSDL3.so.0'):
+            try: self.sdl = ctypes.CDLL(p); break
+            except OSError: continue
+        # NX_LAUNCHER_KEYS="<seconds>:<button>,..." (tests): buttons pressed at those times, as a pad would (names: the constants above, e.g. 2:DOWN,3:SOUTH)
+        for step in filter(None, os.environ.get('NX_LAUNCHER_KEYS', '').split(',')):
+            t, _, b = step.partition(':')
+            if hasattr(self, b): GLib.timeout_add(int(float(t) * 1000), lambda b=b: (print('pad:', b, flush=True), self.on(getattr(self, b)), False)[2])
+        if not self.sdl: return
+        self.sdl.SDL_Init.argtypes = [ctypes.c_uint32]; self.sdl.SDL_Init.restype = ctypes.c_bool
+        self.sdl.SDL_PollEvent.argtypes = [ctypes.c_void_p]; self.sdl.SDL_PollEvent.restype = ctypes.c_bool
+        self.sdl.SDL_OpenGamepad.argtypes = [ctypes.c_uint32]; self.sdl.SDL_OpenGamepad.restype = ctypes.c_void_p
+        self.sdl.SDL_CloseGamepad.argtypes = [ctypes.c_void_p]
+        if not self.sdl.SDL_Init(0x2000): self.sdl = None; return   # SDL_INIT_GAMEPAD
+        self.ev = ctypes.create_string_buffer(128)
+        GLib.timeout_add(16, self.poll)
+
+    def poll(self):
+        now = GLib.get_monotonic_time() / 1e6
+        while self.sdl.SDL_PollEvent(self.ev):
+            raw = self.ev.raw; t = int.from_bytes(raw[0:4], 'little'); which = int.from_bytes(raw[16:20], 'little')
+            if t == self.EV_ADDED and which not in self.pads: self.pads[which] = self.sdl.SDL_OpenGamepad(which)
+            elif t == self.EV_REMOVED and which in self.pads: self.sdl.SDL_CloseGamepad(self.pads.pop(which))
+            elif t == self.EV_DOWN: b = raw[20]; self.held[b] = now + 0.42; self.on(b)
+            elif t == self.EV_UP: self.held.pop(raw[20], None)
+            elif t == self.EV_AXIS and raw[20] in (0, 1):   # the left stick as a d-pad
+                v = int.from_bytes(raw[24:26], 'little', signed=True); a = raw[20]
+                d = (self.DOWN if v > 0 else self.UP) if a == 1 else (self.RIGHT if v > 0 else self.LEFT)
+                was = self.axes.get(a)
+                if abs(v) > 20000 and was != d:
+                    if was: self.held.pop(was, None)
+                    self.axes[a] = d; self.held[d] = now + 0.42; self.on(d)
+                elif abs(v) < 12000 and was: self.held.pop(was, None); self.axes[a] = None
+        for b, at in list(self.held.items()):   # held direction: repeats
+            if b in (self.UP, self.DOWN, self.LEFT, self.RIGHT) and now >= at: self.held[b] = now + 0.12; self.on(b)
+        return True
+
+# ---- a setting row: a value out of a list, changed with A / a click (next) or left / right
+class CycleRow(Adw.ActionRow):
+    def __init__(self, title, help_, choices, value, changed):
+        super().__init__(title=title, subtitle=help_ or None, activatable=True)
+        self.choices, self.changed = choices, changed
+        vals = [c[0] for c in choices]
+        if value is not None and value not in vals: choices.append((value, f'{value} (set in the file)'))
+        self.i = [c[0] for c in choices].index(value) if value in [c[0] for c in choices] else 0
+        box = Gtk.Box(spacing=6, valign=Gtk.Align.CENTER)
+        box.append(Gtk.Label(label='◀', css_classes=['aw-dim']))
+        self.lab = Gtk.Label(label=choices[self.i][1], css_classes=['aw-value'], width_chars=16)
+        box.append(self.lab); box.append(Gtk.Label(label='▶', css_classes=['aw-dim']))
+        self.add_suffix(box)
+        self.connect('activated', lambda *_: self.step(1))
+    def step(self, d):
+        self.i = (self.i + d) % len(self.choices); self.lab.set_label(self.choices[self.i][1]); self.changed(self.choices[self.i][0])
+    def set_value(self, v):
+        vals = [c[0] for c in self.choices]
+        if v in vals: self.i = vals.index(v); self.lab.set_label(self.choices[self.i][1])
+
+class App(Adw.Application):
+    def __init__(self):
+        super().__init__(application_id='io.asterwake.Launcher', flags=Gio.ApplicationFlags.NON_UNIQUE)
+        self.after = None; self.proc = None; self.busy = None; self.dialog = None
+        self.connect('activate', self.on_activate)
+        for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):   # (GLib's loop holds Python's handlers back: a kill by PID would wait for the next event)
+            _signal_add(GLib.PRIORITY_HIGH, sig, lambda *_: (self.quit(), False)[1])
+
+    # ---- window
+    def on_activate(self, *_):
+        prov = Gtk.CssProvider(); prov.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), prov, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.FORCE_DARK)
+        self.win = Adw.ApplicationWindow(application=self, title='Asterwake', default_width=1180, default_height=760)
+        if GAME_MODE: self.win.add_css_class('aw-gamemode'); self.win.fullscreen()
+        self.nav = Adw.NavigationView(); self.win.set_content(self.nav)
+        self.nav.add(self.home_page())
+        self.win.present()
+        self.pad = Pad(self.on_pad)
+        GLib.idle_add(self.focus_first)
+
+    def toolbar(self, title, body, buttons=()):
+        tv = Adw.ToolbarView(); hb = Adw.HeaderBar(title_widget=Adw.WindowTitle(title=title))
+        for b in buttons: hb.pack_end(b)
+        tv.add_top_bar(hb); tv.set_content(body)
+        hint = Gtk.Label(label='Ⓐ choose   Ⓑ back   ◀ ▶ change a setting   ✚ menu: Start', css_classes=['aw-hint'], halign=Gtk.Align.START)
+        tv.add_bottom_bar(hint)
+        return tv
+
+    def home_page(self):
+        self.list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, margin_top=12, margin_bottom=18, margin_start=24, margin_end=24)
+        sc = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER); sc.set_child(self.list)
+        btns = []
+        for text, fn in (('Settings', lambda *_: self.open_settings(None, None, None)), ('Add Asterwake to Steam', lambda *_: self.steam_launcher()),
+                         ('Add a game file', lambda *_: self.add_nup())):
+            b = Gtk.Button(label=text); b.connect('clicked', fn); btns.append(b)
+        if GAME_MODE: btns.append(self.button('Quit', lambda *_: self.quit()))
+        self.refresh()
+        return Adw.NavigationPage(title='Asterwake', tag='home', child=self.toolbar('Asterwake', sc, btns))
+
+    def button(self, text, fn, kind=None):
+        b = Gtk.Button(label=text, css_classes=['aw-big'] + ([kind] if kind else [])); b.connect('clicked', fn); return b
+
+    def refresh(self):
+        while (c := self.list.get_first_child()): self.list.remove(c)
+        g = games(); hs = hosts(); self.in_steam = in_steam()
+        for i in sorted(g, key=lambda k: (k not in hs, g[k].get('name', k).lower())): self.list.append(self.card(i, g[i]))
+        if not g: self.list.append(Gtk.Label(label='No games found. Put a game file (.nup) in ~/Games, or press “Add a game file”.', wrap=True))
+        foot = Gtk.Label(label=f"This AppImage: {SRC.get('version', '?')} · games it can run: {len(hs)} · packs in {tilde(PACKS)}", css_classes=['aw-dim'], halign=Gtk.Align.START)
+        self.list.append(foot)
+
+    def card(self, i, e):
+        st, text = core.state(i, e)
+        c = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, css_classes=['card', 'aw-card'])
+        name = e.get('name', i)
+        c.append(Gtk.Label(label=name, css_classes=['aw-name'], halign=Gtk.Align.START, wrap=True))
+        c.append(Gtk.Label(label=text, css_classes=['aw-ok' if st == 'run' else 'aw-todo' if st in ('prepare', 'again') else 'aw-bad'], halign=Gtk.Align.START))
+        det = [f'Title ID {i}', 'Pack: ' + (tilde(e['pack']) if e.get('pack') else 'none yet'), 'Game file: ' + (tilde(e['nup']) if e.get('nup') else 'not found')]
+        if name + STEAM_SUFFIX in self.in_steam: det.append(f'In Steam as “{name + STEAM_SUFFIX}”')
+        envp = os.path.join(CONF, i + '.env')
+        if os.path.exists(envp) and env_read(envp): det.append('Own settings: ' + ', '.join(f'{k}={v}' for k, v in env_read(envp).items()))
+        c.append(Gtk.Label(label=' · '.join(det[:3]) + ('\n' + '\n'.join(det[3:]) if det[3:] else ''), css_classes=['aw-dim'], halign=Gtk.Align.START, wrap=True,
+                           wrap_mode=Pango.WrapMode.WORD_CHAR, xalign=0))
+        row = Gtk.Box(spacing=10, margin_top=6)
+        if self.busy == i:
+            self.bar = Gtk.ProgressBar(show_text=True, hexpand=True, valign=Gtk.Align.CENTER); self.step_lab = Gtk.Label(label='Starting', css_classes=['aw-dim'])
+            c.append(self.bar); c.append(self.step_lab); row.append(self.button('Stop preparing', lambda *_: self.stop()))
+        elif st == 'nonup': row.append(self.button('Choose the game file', lambda *_: self.choose_nup(i)))
+        elif st in ('prepare', 'again'): row.append(self.button('Prepare' if st == 'prepare' else 'Prepare again', lambda *_: self.prepare(e['nup']), 'suggested-action'))
+        elif st == 'run':
+            row.append(self.button('Play', lambda *_: self.play(e['pack']), 'suggested-action'))
+        if st != 'nohost' and self.busy != i:
+            row.append(self.button('Game settings', lambda *_: self.open_settings(i, name, e.get('pack'))))
+            if st == 'run':
+                if name + STEAM_SUFFIX not in self.in_steam and steam_shortcut: row.append(self.button('Add to Steam', lambda *_: self.add_steam(i, name)))
+                row.append(self.button('Last log', lambda *_: self.open_log(i, name)))
+                row.append(self.button('Prepare again', lambda *_: self.prepare(e['nup']), 'flat'))
+        if self.busy and self.busy != i:
+            ch = row.get_first_child()
+            while ch: ch.set_sensitive(False); ch = ch.get_next_sibling()
+        c.append(row)
+        return c
+
+    def focus_first(self):
+        def find(w):
+            if isinstance(w, Gtk.Button) and w.has_css_class('suggested-action') and w.get_sensitive(): return w
+            ch = w.get_first_child()
+            while ch:
+                r = find(ch)
+                if r: return r
+                ch = ch.get_next_sibling()
+            return None
+        b = find(self.list)
+        if b: b.grab_focus()
+        return False
+
+    # ---- the controller
+    def on_pad(self, b):
+        if not self.win.is_active() and not GAME_MODE and not os.environ.get('NX_LAUNCHER_KEYS'): return   # (desktop: only the window in front; scripted tests always)
+        if os.environ.get('NX_LAUNCHER_KEYS'):   # (tests: what has the focus)
+            f0 = self.win.get_focus(); t = f0
+            while t and not isinstance(t, (Gtk.ListBoxRow, Gtk.Button)): t = t.get_parent()
+            print('  focus:', type(t).__name__ if t else None, (t.get_title() if isinstance(t, Adw.PreferencesRow) else t.get_label() if isinstance(t, Gtk.Button) else ''), flush=True)
+        P = Pad; d = {P.UP: Gtk.DirectionType.UP, P.DOWN: Gtk.DirectionType.DOWN, P.LEFT: Gtk.DirectionType.LEFT, P.RIGHT: Gtk.DirectionType.RIGHT}
+        f = self.win.get_focus()
+        if b in (P.LEFT, P.RIGHT):
+            w = f
+            while w and not isinstance(w, CycleRow): w = w.get_parent()
+            if w: w.step(1 if b == P.RIGHT else -1); return
+        if b in (P.UP, P.DOWN):
+            if not f: self.focus_first(); return
+            self.move(f, 1 if b == P.DOWN else -1)
+        elif b in d:
+            if not f: self.focus_first(); return
+            self.win.child_focus(d[b])
+        elif b == P.SOUTH and f:
+            if isinstance(f, Adw.SwitchRow): f.set_active(not f.get_active())
+            else: f.activate()
+        elif b == P.EAST: self.back()
+        elif b == P.START and self.nav.get_visible_page().get_tag() == 'home': self.focus_first()
+
+    # Up / down: the next focusable widget of the page (or the open message) in tree order that lies on another line. GTK's own directional focus stops at
+    # a row scrolled out of view, so a long settings page could not be walked with a controller; grab_focus scrolls the page to it
+    def focusables(self):
+        root = self.dialog or self.nav.get_visible_page(); out = []
+        def walk(w):
+            if not w.get_visible() or not w.get_sensitive() or (isinstance(w, Adw.HeaderBar) and not self.dialog): return   # (the header's back arrow: B)
+            if w.get_focusable() and isinstance(w, (Gtk.Button, Gtk.ListBoxRow, Gtk.TextView)) and not (isinstance(w, Gtk.ListBoxRow) and not w.get_activatable() and not isinstance(w, Adw.PreferencesRow)):
+                out.append(w)
+                if isinstance(w, Gtk.ListBoxRow): return   # (a row's own buttons and switch go with it)
+            c = w.get_first_child()
+            while c: walk(c); c = c.get_next_sibling()
+        walk(root); return out
+
+    def move(self, f, step):
+        ws = self.focusables()
+        def y(w):
+            ok, r = w.compute_bounds(self.win)
+            return r.get_y() if ok else 0
+        cur = f
+        while cur and cur not in ws: cur = cur.get_parent()
+        if cur is None: (ws[0] if ws else f).grab_focus(); return
+        k, y0 = ws.index(cur), y(cur)
+        for j in (range(k + 1, len(ws)) if step > 0 else range(k - 1, -1, -1)):
+            if abs(y(ws[j]) - y0) > 4: ws[j].grab_focus(); return
+
+    def back(self):
+        if self.dialog: self.dialog.close(); return
+        if self.nav.get_visible_page().get_tag() != 'home': self.nav.pop()
+
+    # ---- messages (in the window: a controller reaches them)
+    def ask(self, text, yes_text, then, no_text='Cancel'):
+        if os.environ.get('NX_LAUNCHER_YES') == '1': then(); return
+        dl = Adw.AlertDialog(heading='Asterwake', body=text); dl.add_response('no', no_text); dl.add_response('yes', yes_text)
+        dl.set_response_appearance('yes', Adw.ResponseAppearance.SUGGESTED); dl.set_default_response('yes'); dl.set_close_response('no')
+        def done(d, r):
+            self.dialog = None
+            if r == 'yes': then()
+        dl.connect('response', done); self.dialog = dl; dl.present(self.win)
+
+    def tell(self, text):
+        print('message: ' + text.replace('\n', ' | '), flush=True)
+        if os.environ.get('NX_LAUNCHER_YES') == '1': return
+        dl = Adw.AlertDialog(heading='Asterwake', body=text); dl.add_response('ok', 'OK')
+        def done(*_): self.dialog = None
+        dl.connect('response', done); self.dialog = dl; dl.present(self.win)
+
+    # ---- the settings page (one game: <ID>.env; every game: settings.env)
+    def open_settings(self, i, name, pack):
+        path = os.path.join(CONF, (i or 'settings') + '.env'); cur = env_read(path)
+        page = Adw.PreferencesPage()
+        def setter(key):
+            def f(v):
+                try: env_write(path, {key: v}, GAME_ENV_HEADER if i else '')
+                except OSError as ex: self.tell(f'Could not save {tilde(path)}: {ex}')
+            return f
+        rows = {}
+        def group(title, items, desc=None):
+            g = Adw.PreferencesGroup(title=title, description=desc); n = 0
+            for key, label, help_, choices, shown in items:
+                if shown and not shown(pack): continue
+                r = CycleRow(label, help_, list(choices), cur.get(key), setter(key)); g.add(r); rows[key] = r; n += 1
+            if n: page.add(g)
+            return g
+        if i and pack:
+            pre = res_presets(pack)
+            if pre: group('Resolution', [('NX_SCENE', 'Resolution', 'The size the game draws at. Performance is the fastest.', [(None, 'Default')] + pre, None)])
+        group('Picture', PICTURE); group('Speed', SPEED); group('Memory and device', DEVICE)
+        if i and pack:
+            opts = profile_options(pack)
+            if opts:
+                g = Adw.PreferencesGroup(title="This game's options", description='From the game profile. Most take effect at the next start.')
+                for o in opts:
+                    v = cur.get(o['key']); on = v is not None and (v == o['value'] or (o['value'] == '1' and v not in ('0', '')))   # (a 0 of a 1-option is off)
+                    sw = Adw.SwitchRow(title=o['label'], subtitle=o['help'] or None, active=on)
+                    def flip(s, _p, o=o): setter(o['key'])(o['value'] if s.get_active() else None)
+                    sw.connect('notify::active', flip); g.add(sw); rows[o['key']] = sw
+                page.add(g)
+            rec = Adw.PreferencesGroup(title='Recommended', description=self.rec_text(pack))
+            b = Adw.ButtonRow(title='Use the recommended settings for this device'); b.connect('activated', lambda *_: self.apply_rec(path, pack, rows, i)); rec.add(b)
+            page.add(rec)
+        info = Adw.PreferencesGroup(description=f'Saved as you change them, in {tilde(path)}. ' + ('“Default” follows Settings (every game).' if i else 'A game can change them in its own settings.'))
+        page.add(info)
+        title = f'{name}: settings' if i else 'Settings for every game'
+        self.nav.push(Adw.NavigationPage(title=title, tag='settings', child=self.toolbar(title, page)))
+        GLib.idle_add(lambda: (page.child_focus(Gtk.DirectionType.TAB_FORWARD), False)[1])
+
+    def rec_text(self, pack):
+        dev = core.device(); self.dev = dev
+        r = recommended(pack, dev)
+        what = ', '.join(f'{k}={v}' if v is not None else f'no {k}' for k, v in r.items()) or 'nothing'
+        return f"This device: {dev.get('name', 'unknown GPU')}. The game profile recommends: {what}."
+
+    def apply_rec(self, path, pack, rows, i):
+        r = recommended(pack, getattr(self, 'dev', None))
+        try: env_write(path, r, GAME_ENV_HEADER)
+        except OSError as ex: self.tell(f'Could not save {tilde(path)}: {ex}'); return
+        for k, v in r.items():
+            w = rows.get(k)
+            if isinstance(w, CycleRow): w.set_value(v)
+            elif isinstance(w, Adw.SwitchRow): w.set_active(v is not None)
+        self.tell('The recommended settings are on: ' + (', '.join(f'{k}={v}' for k, v in r.items() if v is not None) or 'the defaults'))
+
+    # ---- the last log
+    def open_log(self, i, name):
+        f = last_log(i)
+        try: lines = open(f, errors='replace').read().splitlines()[-400:] if f else ['No log yet: play the game once.']
+        except OSError as ex: lines = [str(ex)]
+        tv = Gtk.TextView(editable=False, monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR, focusable=True, cursor_visible=False,
+                          left_margin=12, right_margin=12, top_margin=8, bottom_margin=8)
+        tv.get_buffer().set_text('\n'.join(lines))
+        sc = Gtk.ScrolledWindow(vexpand=True); sc.set_child(tv)
+        def end():
+            adj = sc.get_vadjustment(); adj.set_value(adj.get_upper()); return False
+        GLib.timeout_add(150, end)
+        title = f'{name}: last log' + (f' ({os.path.basename(f)})' if f else '')
+        self.nav.push(Adw.NavigationPage(title=title, tag='log', child=self.toolbar(title, sc)))
+
+    # ---- actions
+    def play(self, pack):
+        if subprocess.run(['pgrep', '-f', '[u]sr/bin/nxhost_'], stdout=subprocess.DEVNULL).returncode == 0:
+            self.tell('A game is already running.'); return
+        self.after = [SELF, pack]; self.quit()
+
+    def choose_nup(self, i):
+        fd = Gtk.FileDialog(title='The game file (.nup)'); flt = Gtk.FileFilter(); flt.add_pattern('*.nup'); flt.set_name('Game file (.nup)')
+        fs = Gio.ListStore.new(Gtk.FileFilter); fs.append(flt); fd.set_filters(fs); fd.set_initial_folder(Gio.File.new_for_path(GAMES))
+        def done(d, r):
+            try: f = d.open_finish(r).get_path()
+            except GLib.Error: return
+            m = ID_RE.search(os.path.basename(f))
+            if i is None:
+                if not m: self.tell('Its name has no [title ID] (16 hexadecimal digits in square brackets).'); return
+                n = m.group(1).upper()
+            else: n = i
+            os.makedirs(CONF, exist_ok=True); open(os.path.join(CONF, n + '.nup'), 'w').write(f + '\n'); self.refresh()
+            if i is None and n in hosts(): self.ask('Prepare it now? (15-40 minutes)', 'Prepare', lambda: self.prepare(f))
+        fd.open(self.win, None, done)
+
+    def add_nup(self): self.choose_nup(None)
+
+    def steam_run(self, args, what, close=False):
+        r = subprocess.run([SELF] + args[:1] + (['--close-steam'] if close else []) + args[1:], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        out = r.stdout.strip()
+        if r.returncode == 3 and not close:
+            self.ask(f'Steam has to close for a moment to add {what} (it starts again by itself). Close Steam now?', 'Close Steam', lambda: self.steam_run(args, what, True)); return
+        if r.returncode == 4: self.tell(f'{what} can only be added to Steam from Desktop Mode (Steam cannot be closed from inside Game Mode).'); return
+        self.tell((f'{what} is in Steam now: in Game Mode, Library, Non-Steam.' if r.returncode == 0 else f'{what} was not added to Steam.') + (f'\n\n{out}' if out else ''))
+        self.refresh()
+
+    def add_steam(self, i, name): self.steam_run(['--steam', i], name)
+    def steam_launcher(self): self.steam_run(['--steam-launcher'], 'Asterwake (this window)')
+
+    # ---- preparing (launcher.py's steps: the pack tools once, then linux-pack.sh into <pack>.new, renamed when it is whole)
+    def prepare(self, nup):
+        i = ID_RE.search(os.path.basename(nup)).group(1).upper()
+        if subprocess.run(['pgrep', '-f', '[u]sr/bin/nxhost_'], stdout=subprocess.DEVNULL).returncode == 0: self.tell('A game is running. Close it first: preparing needs the memory.'); return
+        for tool in ('spirv-val', 'curl'):
+            if not shutil.which(tool): self.tell(f'{tool} is missing (spirv-val: the spirv-tools package).'); return
+        if 'commit' not in SRC: self.tell('This AppImage does not say which source it was built from: it cannot prepare.'); return
+        self.out = os.path.join(PACKS, i)
+        tools, pack, _ = prepare_scripts(nup, self.out)
+        def go():
+            self.busy = i; self.log = os.path.join(PE, f'prepare-{i}.log'); os.makedirs(PE, exist_ok=True); os.makedirs(PACKS, exist_ok=True)
+            self.refresh(); self.pack_script = pack
+            if tools: self.step_lab.set_label('Downloading the pack tools (about 10 minutes, once)…'); self.pulse = GLib.timeout_add(300, lambda: (self.bar.pulse(), True)[1]); self.start(tools, self.tools_done)
+            else: self.run_pack()
+        if tools: self.ask('Preparing needs the pack tools of this Asterwake version, once: its source (about 130 MB), Python packages and the .NET 10 runtime. About 10 minutes. Download them now?', 'Download', go)
+        else: go()
+
+    def start(self, script, done):
+        inh = ['systemd-inhibit', '--what=idle:sleep', '--why=Asterwake'] if shutil.which('systemd-inhibit') else []
+        self.logf = open(self.log, 'w')
+        self.proc = subprocess.Popen(inh + ['sh', '-c', script], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+        self.done_cb = done; self.partial = b''
+        GLib.io_add_watch(self.proc.stdout, GLib.PRIORITY_DEFAULT, GLib.IOCondition.IN | GLib.IOCondition.HUP, self.output)
+
+    def output(self, src, cond):
+        data = os.read(self.proc.stdout.fileno(), 65536) if self.proc else b''
+        if data:
+            self.partial += data; *lines, self.partial = self.partial.split(b'\n')
+            for l in (x.decode('utf-8', 'replace') for x in lines):
+                self.logf.write(l + '\n')
+                m = re.match(r'progress (\d+) (\d+)', l)
+                if m and int(m.group(2)):
+                    a, b = int(m.group(1)), int(m.group(2)); self.bar.set_fraction((5 + 90 * a // b) / 100); self.step_lab.set_label(f'Shaders: {a} of {b}')
+                elif 'rewriting' in l: self.bar.set_fraction(0.02); self.step_lab.set_label('Rewriting the game code…')
+                elif l.startswith('stage: '): self.step_lab.set_label(l[7:])
+                elif 'linux-pack' in l or 'translator' in l or 'ready:' in l: self.step_lab.set_label(l[:100])
+            self.logf.flush(); return True
+        rc = self.proc.wait() if self.proc else 1; self.logf.close()
+        if getattr(self, 'pulse', None): GLib.source_remove(self.pulse); self.pulse = None
+        cb = self.done_cb; self.done_cb = None
+        if cb: cb(rc == 0)
+        return False
+
+    def tools_done(self, ok):
+        if not ok: return self.failed('Getting the pack tools failed.')
+        self.run_pack()
+
+    def run_pack(self):
+        shutil.rmtree(self.out + '.new', ignore_errors=True); self.bar.set_fraction(0.01); self.step_lab.set_label('Reading the game file…')
+        self.start(self.pack_script, self.pack_done)
+
+    def pack_done(self, ok):
+        if not ok or not os.path.isfile(os.path.join(self.out + '.new', 'pack.tsv')):
+            shutil.rmtree(self.out + '.new', ignore_errors=True); return self.failed('Preparing failed.')
+        shutil.rmtree(self.out + '.old', ignore_errors=True)
+        if os.path.isdir(self.out): os.rename(self.out, self.out + '.old')
+        os.rename(self.out + '.new', self.out); shutil.rmtree(self.out + '.old', ignore_errors=True)
+        subprocess.run([SELF, '--install'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        name = tsv(os.path.join(self.out, 'pack.tsv')).get('name', self.busy); i = self.busy
+        self.busy = None; self.proc = None; self.refresh(); print(f'prepared: {name}', flush=True)
+        if steam_shortcut and name + STEAM_SUFFIX not in in_steam(): self.ask(f'{name} is ready to play.\n\nAdd it to Steam too, to play it from Game Mode?', 'Add to Steam', lambda: self.add_steam(i, name), 'Not now')
+        else: self.tell(f'{name} is ready to play.')
+
+    def failed(self, what):
+        try: tail = [l for l in open(self.log, errors='replace').read().splitlines() if not l.startswith('progress')][-8:]
+        except OSError: tail = []
+        self.busy = None; self.proc = None; self.refresh(); print('failed: ' + what, flush=True)
+        self.tell(what + f'\n\nThe last lines of its log ({tilde(self.log)}):\n\n' + '\n'.join(tail))
+
+    def stop(self):
+        def now():
+            if not self.proc: return
+            self.done_cb = None
+            try: os.killpg(os.getpgid(self.proc.pid), signal.SIGTERM)
+            except OSError: self.proc.kill()
+            shutil.rmtree(self.out + '.new', ignore_errors=True); self.busy = None; self.proc = None; self.refresh()
+        self.ask('Stop preparing? The game keeps its current pack.', 'Stop', now)
+
+def selftest():
+    """Every page built and torn down without a main loop: what the window would show (NX_LAUNCHER_YES answers yes)"""
+    g = games(); print('games:', len(g)); dev = core.device(); print('device:', dev)
+    for i, e in sorted(g.items()):
+        st = core.state(i, e); line = f'{i} {e.get("name")}: {st[0]}'
+        if e.get('pack'): line += f' | presets {res_presets(e["pack"])} | options {len(profile_options(e["pack"]))} | recommended {recommended(e["pack"], dev)}'
+        print(line)
+    return 0
+
+if __name__ == '__main__':
+    if '--selftest' in sys.argv: sys.exit(selftest())
+    app = App(); rc = app.run([sys.argv[0]])
+    if app.after:   # Play: the game in this process's place (Steam follows it as the shortcut's own process)
+        os.execv(app.after[0], app.after)
+    sys.exit(rc)

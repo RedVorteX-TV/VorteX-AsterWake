@@ -1,0 +1,291 @@
+#!/usr/bin/env python3
+# The game window's logic without a toolkit, shared by launcher.py (PyQt6) and launcher_gtk.py (GTK 4, libadwaita, controller): the games found (packs and
+# game files), their state, the settings files (<ID>.env and settings.env, AppRun's loadenv rules), the game profile's options and recommended rows,
+# and the commands that prepare a game.
+import os, re, glob, shutil, subprocess
+try: import steam_shortcut
+except ImportError: steam_shortcut = None
+
+APPDIR = os.environ.get('NX_APPDIR', os.path.dirname(os.path.abspath(__file__)) + '/../../..')
+SELF = os.environ.get('NX_SELF', os.path.join(APPDIR, 'AppRun'))
+CONF = os.environ.get('NX_CONF', os.path.expanduser('~/.config/asterwake'))
+HOME = os.path.expanduser('~')
+GAMES = os.path.join(HOME, 'Games')
+PACKS = os.path.join(GAMES, 'Asterwake', 'packs')
+PE = os.path.join(os.environ.get('XDG_DATA_HOME', os.path.join(HOME, '.local/share')), 'asterwake', 'packer')
+ID_RE = re.compile(r'\[([0-9A-Fa-f]{16})\]')
+
+def source():
+    d = {}
+    try:
+        for l in open(os.path.join(APPDIR, 'usr/share/asterwake/source')):
+            k, _, v = l.strip().partition(' '); d[k] = v
+    except OSError: pass
+    return d
+SRC = source()
+
+def hosts():
+    return {f[len('nxhost_'):] for f in os.listdir(os.path.join(APPDIR, 'usr/bin')) if f.startswith('nxhost_')}
+
+def tsv(path):
+    d = {}
+    try:
+        for l in open(path, encoding='utf-8', errors='replace'):
+            p = l.rstrip('\n').split('\t')
+            if len(p) >= 2 and p[0] not in d: d[p[0]] = p[1]
+    except OSError: pass
+    return d
+
+def tsv_rows(path, key):
+    try: return [l.rstrip('\n').split('\t') for l in open(path, encoding='utf-8', errors='replace') if l.startswith(key + '\t')]
+    except OSError: return []
+
+def pack_dirs():
+    out = []
+    for root in [GAMES] + glob.glob('/run/media/*/*') + glob.glob('/media/*/*'):
+        if not os.path.isdir(root): continue
+        base = root.count(os.sep)
+        for dp, dn, fn in os.walk(root):
+            if dp.count(os.sep) - base >= 5: dn[:] = []
+            dn[:] = [x for x in dn if not x.startswith('.') and not x.endswith(('-work', '.new', '.old'))]
+            if 'pack.tsv' in fn: out.append(dp); dn[:] = []
+    try: out += [l.strip() for l in open(os.path.join(CONF, 'games.list')) if os.path.isfile(os.path.join(l.strip(), 'pack.tsv'))]
+    except OSError: pass
+    return out
+
+def nup_files():
+    out = []
+    for root, depth in [(GAMES, 2)] + [(m, 3) for m in glob.glob('/run/media/*/*') + glob.glob('/media/*/*')]:
+        for k in range(1, depth + 1): out += glob.glob(os.path.join(root, *(['*'] * k)) + '.nup')
+    return out
+
+def games():
+    """title ID → {name, pack, chain, nup}: from the packs found (the newest per game) and the game files found"""
+    g = {}
+    for d in pack_dirs():
+        t = tsv(os.path.join(d, 'pack.tsv')); i = t.get('title_id', '').upper()
+        if not i: continue
+        m = re.search(r'v-([0-9a-f]+)/', t.get('shaders', ''))
+        e = {'name': t.get('name', i), 'pack': d, 'chain': m.group(1) if m else None, 'shaders': t.get('shaders'), 'mtime': os.path.getmtime(os.path.join(d, 'pack.tsv'))}
+        if i not in g or e['mtime'] > g[i].get('mtime', 0): g.setdefault(i, {}).update(e)
+    for f in nup_files():
+        m = ID_RE.search(os.path.basename(f))
+        if not m: continue
+        i = m.group(1).upper(); e = g.setdefault(i, {})
+        e.setdefault('nup', f); e.setdefault('name', re.sub(r'\s*\[.*$', '', os.path.basename(f)))
+    for i, e in g.items():
+        try:
+            f = open(os.path.join(CONF, i + '.nup')).read().strip()
+            if os.path.isfile(f): e['nup'] = f
+        except OSError: pass
+    return g
+
+def known_transitions():
+    """{(older VK chain, newer VK chain)}: the rows of upstream's dm/gfx/vk_android/vka_known_transitions.tsv the AppImage carries (android/SHADERS.md, "Known transitions")"""
+    out = set()
+    try:
+        for l in open(os.path.join(APPDIR, 'usr/share/asterwake/known_transitions.tsv'), encoding='utf-8'):
+            c = l.rstrip('\n').split('\t')
+            if not l.startswith('#') and len(c) >= 2 and all(re.fullmatch(r'[0-9a-f]{12}', x) for x in c[:2]): out.add((c[0], c[1]))
+    except OSError: pass
+    return out
+KNOWN = known_transitions()
+
+def lib_header(path):
+    """{vk_chain, game, abi} of a dmsh_vk.lib's header (dm/gfx/nvn/dmsh_abi_vk.h: magic "MSVK", format 1; the VK chain at 24, the game at 40, the abi at 116), or None"""
+    try:
+        with open(path, 'rb') as f: h = f.read(128)
+    except OSError: return None
+    if len(h) < 128 or h[:8] != b'MSVK\x01\x00\x00\x00': return None
+    s = lambda a, n: h[a:a + n].rstrip(b'\0').decode('ascii', 'replace')
+    return {'vk_chain': s(24, 16), 'game': s(40, 16), 'abi': s(116, 12)}
+
+def kept_library(i, e, chain):
+    """The pack's library is of another version that this AppImage plays as it is: its header's VK chain and this AppImage's are a known transition, and its ABI is this
+    host's (vka_shader.c lib_load then plays it: "playing version <V>, the same ABI"). The pack is left untouched, so an older AppImage still plays it too"""
+    h = lib_header(os.path.join(e['pack'], e['shaders'])) if e.get('pack') and e.get('shaders') else None
+    return bool(h and SRC.get('abi') and h['abi'] == SRC['abi'] and h['game'].upper() == i and (h['vk_chain'], chain) in KNOWN)
+
+
+def tilde(p): return '~' + p[len(HOME):] if p and p.startswith(HOME + '/') else p
+
+# ---- options (the settings dialog). The same keys and meanings as AppRun's settings.env text; AppRun reads <ID>.env first, then settings.env, and the
+# first line of a key wins (loadenv/setdef), so here too a key's value is its first line that is not a comment.
+# (key, label, help, [(value, text)], default text, the game.tsv key it needs or None)
+OPTIONS = [
+    ('Picture and speed', None),
+    ('DM_OPMODE', 'Mode', 'How the game thinks it is played. Docked is heavier.', [('handheld', 'Handheld'), ('docked', 'Docked (TV)')], 'Handheld', None),
+    ('DM_GRAPHICS_SCALE', 'Resolution', 'The size the game draws at.', [('2', 'Handheld size (720p)'), ('1', 'Full size')], 'Handheld size (720p)', None),
+    ('NX_FPS_CAP', 'Frame rate cap', 'The most frames a second the game may run at.',
+     [('0', 'The game decides'), ('20', '20 fps (Donkey Kong Bananza)'), ('30', '30 fps'), ('40', '40 fps'), ('45', '45 fps'), ('60', '60 fps')], 'The game decides', None),
+    ('NX_SCENE', '3D resolution', "The size the game draws its 3D scene at, before it is scaled to the screen. Larger is sharper and heavier.",
+     [], "The game's own", None),
+    # (NX_HOLD60, Hold 60 fps, is left out on purpose: on the Odin 2 Pro Mario Kart World runs 35-40 fps in free roam, so one 1/60 s step a frame
+    # played it at about 60 % speed, slow motion; the game's own drop to 30 keeps real speed. settings.env still takes it)
+    ('NX_DRS', 'Dynamic resolution', 'The lowest size the game may draw at when busy.',
+     [(str(p), f'{p} %' + (' (always full size)' if p == 100 else '')) for p in range(30, 101, 10)], "The game's own range", 'drs_ctl'),
+    ('Frame generation (Lossless Scaling)', None),
+    ('NX_FRAMEGEN', 'Frame generation', "Made-up frames between the game's frames. Costs GPU time. Needs Lossless.dll (Steam's Lossless Scaling).",
+     [('0', 'Off'), ('1', 'On')], 'Off', None),
+    ('NX_FRAMEGEN_MULT', 'Frames per game frame', '', [('2', '2x'), ('3', '3x'), ('4', '4x')], '2x', None),
+    ('NX_FRAMEGEN_FLOW', 'Motion quality', 'Lower is faster, less exact.', [('25', '25 %'), ('50', '50 %'), ('75', '75 %'), ('100', '100 %')], '75 %', None),
+    ('Overlay and window', None),
+    ('NX_OVERLAY', 'Performance overlay', 'fps, frame time, temperatures and memory in a corner (MangoHud).', [('0', 'Off'), ('1', 'On')], 'Off', None),
+    ('NX_WINDOW', 'Window', '', [('1280x720', 'Window 1280x720'), ('1920x1080', 'Window 1920x1080')], 'Full screen', None),
+    ('Memory and device', None),
+    ('DM_MEM_FILEBACK', 'RAM saver', "Keeps part of the game's data in a file on the storage instead of in memory.", [('1', 'On'), ('0', 'Off')], 'On', None),
+    ('DM_MEM_FILEBACK_KINDS', 'RAM saver moves', '', [('shader,texture', 'Shaders and textures (most saving)'), ('shader', 'Shaders only (fewer writes)')],
+     'Shaders and textures', None),
+    ('NX_GOVERNOR', 'CPU speed policy', 'Needs the governor helper (see the README).',
+     [('schedutil', 'Balanced (schedutil)'), ('performance', 'Always fastest (hotter)'), ('0', "The system's own")], 'Balanced (schedutil)', None),
+    ('NX_GAMESCOPE_WSI', "Gamescope's Vulkan layer", 'Game Mode only. It caused GPU faults on the Odin 2.', [('0', 'Off'), ('1', 'On')], 'Off', None),
+]
+KEY_LINE = re.compile(r'^\s*(#?)\s*([A-Z][A-Z0-9_]*)\s*=(.*)$')
+
+def env_read(path):
+    """key → value of the first line that is not a comment (AppRun's loadenv: the text after a '#' is dropped, spaces trimmed)"""
+    d = {}
+    try:
+        for l in open(path, encoding='utf-8', errors='replace'):
+            m = KEY_LINE.match(l.split('#', 1)[0] if not l.lstrip().startswith('#') else l)
+            if m and not m.group(1) and m.group(2) not in d: d[m.group(2)] = m.group(3).strip()
+    except OSError: pass
+    return d
+
+def env_write(path, values, header):
+    """values: key → value, or None for the default. Edits the file in place: the first line of a key (commented or not) becomes KEY=value, or is
+    commented out for the default; any later active line of that key is commented out; a key with no line is appended. Other lines are kept as they are"""
+    try: lines = open(path, encoding='utf-8', errors='replace').read().splitlines()
+    except OSError: lines = header.splitlines()
+    seen = set()
+    for n, l in enumerate(lines):
+        m = KEY_LINE.match(l)
+        if not m or m.group(2) not in values: continue
+        k, v = m.group(2), values[m.group(2)]
+        if k in seen:
+            if not m.group(1): lines[n] = '#' + l.lstrip()
+            continue
+        seen.add(k)
+        if v is None: lines[n] = l if m.group(1) else '#' + l.lstrip()
+        elif m.group(1) or m.group(3).split('#', 1)[0].strip() != v: lines[n] = f'{k}={v}'   # (the same value: the line stays, its comment too)
+    lines += [f'{k}={v}' for k, v in values.items() if k not in seen and v is not None]
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + '.tmp'; open(tmp, 'w', encoding='utf-8').write('\n'.join(lines) + '\n'); os.replace(tmp, path)
+
+GAME_ENV_HEADER = """# Asterwake settings for one game (the title ID in this file's name). They win over settings.env.
+# Written by the game window's Options; lines KEY=VALUE as in settings.env. A line starting with '#' is switched off."""
+
+STEAM_SUFFIX = steam_shortcut.SUFFIX if steam_shortcut else ' (Asterwake)'
+
+def in_steam():
+    try: return steam_shortcut.shortcut_names() if steam_shortcut else set()
+    except Exception: return set()
+
+def shq(s): return "'" + s.replace("'", "'\\''") + "'"
+
+
+# ---- the game profile: its own options, resolution presets, and the recommended rows for this device. From the AppImage's copy of the profile
+# (usr/share/asterwake/profiles/<ID>.tsv, the build's dm/games/<ID>/game.tsv: what this host was built with) when it has one, else the pack's game.tsv
+# (the profile of the build that prepared it)
+def gtsv(pack):
+    i = tsv(os.path.join(pack, 'pack.tsv')).get('title_id', '').upper() if pack else ''
+    own = os.path.join(APPDIR, 'usr/share/asterwake/profiles', i + '.tsv')
+    return own if i and os.path.isfile(own) else os.path.join(pack or '', 'game.tsv')
+
+def profile_options(pack):
+    """game.tsv option rows → [{key, label, help, when, value, needs, implies}]: a switch each; on = KEY=<value> (1 unless value=), off = no line"""
+    out = []
+    for r in tsv_rows(gtsv(pack), 'option') if pack else []:
+        if len(r) < 3 or not re.fullmatch(r'[A-Z][A-Z0-9_]*', r[1]): continue
+        o = {'key': r[1], 'label': r[2], 'help': r[3] if len(r) > 3 else '', 'when': 'restart', 'value': '1', 'needs': None, 'implies': None}
+        for w in ' '.join(r[4:]).split():
+            k, eq, v = w.partition('=')
+            if not eq: o['when'] = w
+            elif k in ('value', 'needs', 'implies'): o[k] = v
+        out.append(o)
+    return out
+
+def res_presets(pack):
+    """game.tsv res_preset rows → [(id, label)]"""
+    return [(r[1], r[4] if len(r) > 4 else r[1]) for r in tsv_rows(gtsv(pack), 'res_preset') if len(r) >= 3] if pack else []
+
+def device():
+    """This system's GPU as a recommended row's match reads it: {gpu.vendor, gpu.device, driver.id, driver.version, name} (vulkaninfo --summary; the first GPU that is
+    not a CPU renderer), or {} without vulkaninfo"""
+    try: out = subprocess.run(['vulkaninfo', '--summary'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=20).stdout
+    except (OSError, subprocess.SubprocessError): return {}
+    ids = {'DRIVER_ID_MESA_TURNIP': 18, 'DRIVER_ID_QUALCOMM_PROPRIETARY': 8, 'DRIVER_ID_MESA_RADV': 3, 'DRIVER_ID_MESA_LLVMPIPE': 13, 'DRIVER_ID_MESA_PANVK': 20}
+    for blk in re.split(r'\nGPU\d+:\n', out)[1:]:
+        f = dict(re.findall(r'^\s*(\w+)\s*=\s*(.+?)\s*$', blk, re.M))
+        if f.get('deviceType', '').endswith('CPU'): continue
+        d = {'name': f.get('deviceName', '?')}
+        for k, src in (('gpu.vendor', 'vendorID'), ('gpu.device', 'deviceID')):
+            try: d[k] = int(f.get(src, ''), 16)
+            except ValueError: pass
+        drv = f.get('driverID', '')
+        d['driver.id'] = ids.get(drv.split()[0] if drv else '', None)
+        m = re.search(r'\((0x[0-9a-fA-F]+)\)', f.get('driverVersion', ''))
+        if m: d['driver.version'] = int(m.group(1), 16)
+        return d
+    return {}
+
+COND = re.compile(r'([A-Za-z0-9_.]+)(?:&(0[xX][0-9a-fA-F]+|[0-9]+))?(!=|>=|<=|=|>|<)([0-9A-Za-z_.]+)')
+def _num(s):
+    try: return int(s, 0)
+    except ValueError: return None
+
+def row_matches(match, dev):
+    if match == 'any': return True
+    for cond in match.split(','):
+        m = COND.fullmatch(cond)
+        if not m: return False
+        have = dev.get(m.group(1)); want = _num(m.group(4))
+        if have is None or want is None: return False
+        if m.group(2): have &= int(m.group(2), 0)
+        op = m.group(3)
+        if not {'=': have == want, '!=': have != want, '>=': have >= want, '<=': have <= want, '>': have > want, '<': have < want}[op]: return False
+    return True
+
+def recommended(pack, dev=None):
+    """The game's recommended settings for this device as settings-file lines: key → value (None: no line). game.tsv recommend rows that match, in order (a later
+    row's setting wins), as the Android launcher reads them (Recommend.java); the Android-only ones (driver, keep_gpu_up) are left out"""
+    dev = device() if dev is None else dev; out = {}; opts = {o['key']: o for o in profile_options(pack)}
+    for r in tsv_rows(gtsv(pack), 'recommend') if pack else []:
+        if len(r) < 3 or not row_matches(r[1], dev): continue
+        for kv in r[2:]:
+            k, _, v = kv.partition('=')
+            if k == 'res_preset': out['NX_SCENE'] = v
+            elif k == 'fps_cap': out['NX_FPS_CAP'] = None if v == 'own' else v
+            elif k == 'upscaler': out['DM_VK_PRESENT_SCALE'] = None if v == 'native' else v
+            elif k == 'vegetation': out['DM_VK_VEGETATION'] = None if v == 'on' else '0'
+            elif k == 'pso_async': out['DM_VK_PSO_ASYNC'] = '2' if v == 'on' else '0'
+            elif k == 'predict_pipelines': out['DM_VK_PREDICT'] = '1' if v == 'on' else None
+            elif k.startswith('option.') and k[7:] in opts: out[k[7:]] = opts[k[7:]]['value'] if v == 'on' else None
+    return out
+
+def state(i, e, chain=None):
+    """What a game needs next: ('run' | 'nohost' | 'nonup' | 'prepare' | 'again', text)"""
+    chain = SRC.get('chain') if chain is None else chain
+    if i not in hosts(): return 'nohost', 'This Asterwake cannot run this game yet'
+    if not e.get('nup'): return 'nonup', 'Game file not found'
+    if not e.get('pack'): return 'prepare', 'Needs preparing (once)'
+    if chain and e.get('chain') and e['chain'] != chain and not kept_library(i, e, chain): return 'again', 'Needs preparing again: Asterwake was updated'
+    return 'run', 'Ready to play'
+
+def data_dir(i): return os.path.join(os.environ.get('XDG_DATA_HOME', os.path.join(HOME, '.local/share')), 'asterwake', i)
+
+def last_log(i):
+    logs = sorted(glob.glob(os.path.join(data_dir(i), 'logs', '*.log')))
+    return logs[-1] if logs else None
+
+def prepare_scripts(nup, out):
+    """(the script that downloads the pack tools, or None when they are here; the script that prepares the game into <out>.new; the source folder)"""
+    src = os.path.join(PE, 'src-' + SRC['commit'][:12])
+    need = not (os.access(os.path.join(src, 'linux/tools/linux-pack.sh'), os.X_OK) and os.access(os.path.join(PE, 'venv/bin/python'), os.X_OK)
+                and os.access(os.path.join(PE, 'dotnet/dotnet'), os.X_OK))
+    u, c, part = SRC.get('url'), SRC['commit'], src + '.part'
+    tools = (f'set -e; rm -rf "{part}"; mkdir -p "{part}"; curl -fsSL --retry 3 "{u}/archive/{c}.tar.gz" | tar -xz -C "{part}" --strip-components=1; '
+             f'NX_PACK_ENV="{PE}" "{part}/linux/tools/linux-pack.sh" setup; rm -rf "{src}"; mv "{part}" "{src}"; '
+             f'for o in "{PE}"/src-*; do [ "$o" = "{src}" ] || rm -rf "$o"; done') if need else None
+    pack = f'NX_PACK_ENV="{PE}" exec "{src}/linux/tools/linux-pack.sh" {shq(nup)} -j 4 -J 6 --made-by "AppImage {SRC["commit"]}" --out "{out}.new"'
+    return tools, pack, src

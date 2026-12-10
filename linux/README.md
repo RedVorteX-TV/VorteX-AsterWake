@@ -204,8 +204,24 @@ build. fontTools (for `nintendo_ext.ttf`) is an exact version, a wheel, not hash
     Asterwake-aarch64.AppImage                    (no argument, from a desktop) a game picker
     Asterwake-aarch64.AppImage --games | --install | --list | --selftest [title ID]
 
-Opened with no argument from a desktop (a double-click, no terminal), it shows the game window (`launcher.py`, PyQt6 from
-the system): one card per game found (a pack, a `.nup` named `[<title ID>]`, or both) with what it needs next and the buttons
+Opened with no argument from a desktop or from Steam (no terminal), it shows the game window. Where the system has GTK 4 and
+libadwaita for python3 (python3-gobject; ArmadaOS has them) it is `launcher_gtk.py`, made for a handheld: full screen in Game Mode,
+driven by a controller (SDL3's gamepad events through the image's `libSDL3`: d-pad or left stick moves, A chooses, B goes back,
+left / right change a setting) as well as by touch and mouse. One card per game with **Play**, **Game settings**, **Add to Steam**,
+**Last log** (the newest log, scrolled to its end) and **Prepare** / **Prepare again**; **Settings** (every game), **Add Asterwake
+to Steam** (this window as the shortcut `Asterwake`: `--steam-launcher`) and **Add a game file**. Game settings, saved as they
+change into `<title ID>.env`: the Resolution preset, frame rate cap, upscaler, console mode, vegetation (where the profile has
+`mesh_vegetation_cut`), stretch, overlay, background pipelines, predicted pipelines, instanced draws, classic render passes,
+Fast FP16 (`NX_FP16=1`: `TU_DEBUG=fp16`), Xbox labels, RAM saver, CPU policy, frame generation, every `option` row of the game's
+profile as a switch, and **Use the recommended settings for this device**: the profile's `recommend` rows that match this GPU
+(`vulkaninfo --summary`: vendor, device, driver ID and version), as the Android launcher applies them. The profile is the
+image's own copy (`usr/share/asterwake/profiles/<title ID>.tsv`, the build's `game.tsv`), else the pack's. **Play** ends the
+window and starts the game in its process (exec), so Steam follows a shortcut of the window into the game.
+`NX_LAUNCHER=qt` picks `launcher.py` (PyQt6), `NX_LAUNCHER=zenity` the picker. `NX_LAUNCHER_KEYS="<seconds>:<button>,..."`
+presses buttons for tests (`SOUTH`, `EAST`, `UP`, `DOWN`, `LEFT`, `RIGHT`, `START`). The logic both windows share is
+`launcher_core.py`.
+
+Without GTK 4, it shows `launcher.py` (PyQt6 from the system): one card per game found (a pack, a `.nup` named `[<title ID>]`, or both) with what it needs next and the buttons
 that apply: **Prepare** (makes the pack from the `.nup`, see below), **Play**, and **Options**, the options of that one game
 (`<title ID>.env`). **Settings** holds the options of every game (`settings.env`). Both are lists of choices over the same
 keys as `settings.env` (picture, frame rate cap, dynamic resolution and 3D resolution where the game's profile has them

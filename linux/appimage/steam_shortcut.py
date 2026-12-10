@@ -2,6 +2,7 @@
 # Adds Asterwake games to Steam as non-Steam games (Steam's shortcuts.vdf), with the launch options they need, so nobody has to type them:
 #   PATH=/usr/local/bin:/usr/bin:/bin %command% "<pack folder>"   (Steam starts non-Steam games with no PATH; the AppImage runtime needs fusermount)
 #   steam_shortcut.py [--close-steam] --exe <AppImage> [--icon <png>] <name>=<pack folder> ...
+#   steam_shortcut.py [--close-steam] --exe <AppImage> [--icon <png>] --launcher      the game window itself, "Asterwake" (no pack: AppRun opens the window)
 # One shortcut per game, named "<name> (Asterwake)": an existing one of that name is updated (its artwork, play time and appid are kept), and one of
 # the earlier name ("<name> (BananaNative)") is renamed to it the same way.
 # Every Steam user on this system (~/.local/share/Steam/userdata/<id>/config). Steam must not be running: it keeps its own copy and writes it back.
@@ -12,6 +13,7 @@ import os, sys, time, zlib, struct, shutil, subprocess
 SUFFIX = ' (Asterwake)'
 OLD_SUFFIX, OLD_ICON = ' (BananaNative)', '/banananative.png'   # (shortcuts and icon of the earlier name)
 PATHVAR = 'PATH=/usr/local/bin:/usr/bin:/bin'
+LAUNCHER = 'Asterwake'   # the game window's shortcut (--launcher)
 
 # ---- binary VDF: a map is a list of (type, key, value); types 0 map, 1 string, 2 int32, 3 float32, 7 uint64, end 8
 def parse(b):
@@ -92,8 +94,8 @@ def add(vdf, exe, icon, games):
     sc = get(root, 'shortcuts')
     if sc is None: sc = []; root.append((0, b'shortcuts', sc))
     exe_q = f'"{exe}"'.encode(); start_q = f'"{os.path.dirname(exe)}"'.encode(); said = []
-    for name, pack in games:
-        label = (name + SUFFIX).encode(); opts = f'{PATHVAR} %command% "{pack}"'.encode()
+    for name, pack in games:   # (pack None: the game window, named as it is, launch options without a pack)
+        label = (name + SUFFIX if pack else name).encode(); opts = (f'{PATHVAR} %command% "{pack}"' if pack else f'{PATHVAR} %command%').encode()
         e = next((v for _, _, v in sc if get(v, 'AppName') == label), None)
         if e is None:
             e = next((v for _, _, v in sc if get(v, 'AppName') == (name + OLD_SUFFIX).encode()), None)
@@ -127,6 +129,7 @@ def main(argv):
     for a in it:
         if a == '--exe': exe = os.path.abspath(next(it))
         elif a == '--icon': icon = next(it)
+        elif a == '--launcher': games.append((LAUNCHER, None))
         elif '=' in a: n, _, p = a.partition('='); games.append((n, os.path.abspath(p)))
         else: print(f'unknown argument: {a}', file=sys.stderr); return 1
     if not exe or not games: print(__doc__ or 'usage: steam_shortcut.py [--close-steam] --exe <AppImage> [--icon <png>] <name>=<pack> ...', file=sys.stderr); return 1

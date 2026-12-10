@@ -106,12 +106,12 @@ EOT
     else cp "$CONF/settings.env" "$CONF/settings.env.old"; settings_text > "$CONF/settings.env"; fi
   fi
 }
-# Prepared packs: folders with a pack.tsv under ~/Games and removable media (5 levels down), plus those added in the picker
+# Prepared packs: folders with a pack.tsv under ~/Games and removable media (5 levels down, links followed: ~/Games/Asterwake/packs may be one to an SD card), plus those added in the picker
 # (games.list, one folder a line). Prints title ID, name, folder, "yes"/"no" (a host for it here), tab-separated, one per pack.
 games() {
-  { find "$HOME/Games" /run/media /media -maxdepth 5 -name pack.tsv 2>/dev/null | sed 's|/pack\.tsv$||'
+  { find -L "$HOME/Games" /run/media /media -maxdepth 5 -name pack.tsv 2>/dev/null | sed 's|/pack\.tsv$||'
     [ -f "$CONF/games.list" ] && cat "$CONF/games.list"; } |
-  while IFS= read -r d; do [ -f "$d/pack.tsv" ] || continue; d=$(cd "$d" && pwd)
+  while IFS= read -r d; do [ -f "$d/pack.tsv" ] || continue; d=$(cd "$d" && pwd -P)   # the real folder: one line per pack, whatever links lead to it
     i=$(awk -F'\t' '$1=="title_id"{print $2; exit}' "$d/pack.tsv"); n=$(awk -F'\t' '$1=="name"{print $2; exit}' "$d/pack.tsv")
     [ -n "$i" ] || continue; h=no; [ -x "$BIN/nxhost_$i" ] && h=yes
     printf '%s\t%s\t%s\t%s\n' "$i" "${n:-$i}" "$d" "$h"
@@ -318,6 +318,9 @@ if [ -n "${NX_SCENE:-}" ]; then
 fi
 setdef DM_VK_PRUNE_MS 3   # texture cache evictions spread over frames: all at once they froze a frame for about a second
 setdef DM_OPMODE handheld; setdef DM_GRAPHICS_SCALE 2; setdef DM_MEM_FILEBACK 1; setdef DM_MEM_FILEBACK_KINDS shader,texture
+# A handheld whose built-in pad reaches programs only as Steam Input's virtual pad (28de:11ff; InputPlumber images such as ArmadaOS, with Steam running): SDL
+# ignores that pad unless this hint is set, which Steam sets for what it starts; started from the desktop, the game otherwise saw no pad at all ("0 joysticks")
+setdef SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD 1
 # No swap: the measured texture cache limit (free memory less a reserve) falls below what a scene needs and textures are uploaded again every frame
 if [ "$(awk '/^SwapTotal:/{print $2}' /proc/meminfo)" = 0 ] && [ "$(awk '/^MemTotal:/{print int($2/1048576)}' /proc/meminfo)" -le 12 ]; then setdef DM_VK_IMG_LIMIT_MB 2300; fi
 # The game options (settings.env NX_FPS_CAP, NX_HOLD60, NX_DRS, NX_FRAMEGEN*, NX_OVERLAY*) as GameActivity.java sets them, by the game's kind in its profile

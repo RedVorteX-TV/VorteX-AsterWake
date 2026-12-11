@@ -302,7 +302,9 @@ rest of the run (white in 6 of 9 runs on an Odin 3 with ArmadaOS, kernel 7.2.6; 
 
 The fix is installed once: the launcher's **Fix the white screen** button (shown while it is missing; it asks for the
 administrator password through `pkexec`, so use Desktop Mode if no password window shows in Game Mode), or
-`sudo sh install-gpumem-helper.sh $USER` from the AppImage's `usr/share/asterwake/` (or `linux/tools/`). It installs
+`sudo sh install-gpumem-helper.sh $USER` from `linux/appimage/` of the source, or from the AppImage's `usr/share/asterwake/`
+once extracted (`./Asterwake-aarch64.AppImage --appimage-extract`: root cannot read inside a running AppImage, which is why the
+button copies both scripts to a temporary folder first). It installs
 `/etc/asterwake/asterwake-gpumem` (`/usr/local` is read-only on image-based systems) and a sudoers rule for its `on` and
 `off` only. While an Asterwake game runs the launcher turns eviction off; the value comes back when the game ends, and a
 root watcher puts it back if Steam kills the launcher. Other games keep the system's setting. It is on by default on an Adreno 830 (the

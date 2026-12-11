@@ -7,7 +7,7 @@
 #   launcher_gtk.py              the window
 #   launcher_gtk.py --selftest   builds every page without a display loop and prints what it found (for tests)
 # Play ends this window and starts the game in its place (exec), so a Steam shortcut of this window follows the game as its own process.
-import os, re, sys, ctypes, shutil, signal, subprocess
+import os, re, sys, ctypes, shutil, signal, subprocess, tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from launcher_core import *   # noqa: F401,F403 (APPDIR, SELF, CONF, games(), env_read, env_write, ...)
 import launcher_core as core
@@ -413,18 +413,27 @@ class App(Adw.Application):
     # ---- the white-screen fix (linux/appimage/install-gpumem-helper.sh through pkexec, once): while a game runs the msm GPU driver keeps GPU buffers out of swap
     def fix_white(self):
         def go():
-            inst = os.path.join(APPDIR, 'usr/share/asterwake/install-gpumem-helper.sh')
+            # The AppImage's files are a FUSE mount only this user can read (no allow_other): root, under pkexec, cannot open them. So the
+            # installer and the helper are copied to a folder of their own first, and pkexec runs the copy
+            src = os.path.join(APPDIR, 'usr/share/asterwake')
+            try:
+                tmp = tempfile.mkdtemp(prefix='asterwake-fix-'); os.chmod(tmp, 0o755)
+                for f in ('install-gpumem-helper.sh', 'asterwake-gpumem'): shutil.copy(os.path.join(src, f), tmp); os.chmod(os.path.join(tmp, f), 0o755)
+                inst = os.path.join(tmp, 'install-gpumem-helper.sh')
+            except OSError as e: self.tell(f'The fix could not be prepared ({e}).'); return
             try: p = subprocess.Popen(['pkexec', 'sh', inst, os.environ.get('USER') or os.getlogin()], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
             except OSError as e: self.tell(f'pkexec could not start ({e}). In a terminal: sudo sh {inst} $USER'); return
             def wait():
                 if p.poll() is None: return True
                 out = p.stdout.read().strip()
+                inst_shown = inst   # (kept on failure: the AppImage's own copy cannot be run by sudo either)
                 if p.returncode == 0 and not gpumem_needed():
+                    shutil.rmtree(tmp, ignore_errors=True)
                     self.tell('Done. From now on, while an Asterwake game runs, the GPU\'s memory stays out of swap; other games are not affected.')
                     if getattr(self, 'fix_btn', None): self.fix_btn.set_visible(False)
                 else:
                     self.tell('The fix was not installed' + (' (the password was not given).' if p.returncode in (126, 127) else '.') +
-                              (' In Game Mode the password window may not show: try from Desktop Mode.' if GAME_MODE else '') + f'\n\nIn a terminal: sudo sh {inst} $USER' + (f'\n\n{out}' if out else ''))
+                              (' In Game Mode the password window may not show: try from Desktop Mode.' if GAME_MODE else '') + f'\n\nIn a terminal: sudo sh {inst_shown} $USER' + (f'\n\n{out}' if out else ''))
                 return False
             GLib.timeout_add(300, wait)
         self.ask('Some runs of Ocarina of Time show a white 3D scene: the kernel’s GPU driver swaps GPU memory out and the GPU then reads stale data. '

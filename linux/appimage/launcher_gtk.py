@@ -323,6 +323,10 @@ class App(Adw.Application):
         if i and pack:
             pre = res_presets(pack)
             if pre: group('Resolution', [('NX_SCENE', 'Resolution', 'The size the game draws at. Performance is the fastest.', [(None, 'Default')] + pre, None)])
+        sl = system_lang(); langs = game_langs(pack) if (i and pack) else []
+        lc = [(c, n) for c, n in LANG_CODES if not langs or c in langs]
+        group('Game', [('DM_LANG', 'Game language', 'The language the game is shown in. Takes effect at the next start.',
+                        [(None, "System's language" + (f' ({lang_name(sl)})' if sl else ' (none: English)'))] + lc, None)])
         group('Picture', PICTURE); group('Speed', SPEED); group('Memory and device', DEVICE)
         if i and pack:
             opts = profile_options(pack)

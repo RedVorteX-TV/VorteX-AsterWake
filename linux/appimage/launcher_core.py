@@ -112,6 +112,32 @@ def tilde(p): return '~' + p[len(HOME):] if p and p.startswith(HOME + '/') else 
 # ---- options (the settings dialog). The same keys and meanings as AppRun's settings.env text; AppRun reads <ID>.env first, then settings.env, and the
 # first line of a key wins (loadenv/setdef), so here too a key's value is its first line that is not a comment.
 # (key, label, help, [(value, text)], default text, the game.tsv key it needs or None)
+# The game's language (DM_LANG): the console's codes and their names (android GameLanguage.java), and the system's language as the host maps it (hle_oe.c dm_lang_code)
+LANG_CODES = [('en-US', 'English (US)'), ('en-GB', 'English (UK)'), ('ja', 'Japanese / 日本語'), ('fr', 'French / Français'), ('fr-CA', 'French (Canada)'),
+              ('de', 'German / Deutsch'), ('it', 'Italian / Italiano'), ('es', 'Spanish / Español (España)'), ('es-419', 'Spanish / Español (Latinoamérica)'),
+              ('nl', 'Dutch / Nederlands'), ('pt', 'Portuguese / Português'), ('pt-BR', 'Portuguese (Brazil) / Português (Brasil)'), ('ru', 'Russian / Русский'),
+              ('ko', 'Korean / 한국어'), ('zh-Hans', 'Chinese (Simplified) / 简体中文'), ('zh-Hant', 'Chinese (Traditional) / 繁體中文'), ('pl', 'Polish / Polski'), ('th', 'Thai / ไทย')]
+def lang_code(tag):
+    """the console's code for a system locale or language tag (es_ES.UTF-8 → es), None when the console has none"""
+    if not tag: return None
+    t = tag.split('.')[0].split('@')[0].replace('_', '-'); p = t.split('-'); lang = p[0].lower(); script = region = ''
+    for x in p[1:]:
+        if len(x) == 4 and not script and not region: script = x.lower()
+        elif len(x) in (2, 3) and not region: region = x.lower()
+    if lang in ('ja', 'de', 'it', 'nl', 'ru', 'ko', 'pl', 'th'): return lang
+    if lang == 'en': return 'en-US' if region in ('', 'us', 'ca', 'ph') else 'en-GB'
+    if lang == 'fr': return 'fr-CA' if region == 'ca' else 'fr'
+    if lang == 'es': return 'es' if region in ('', 'es') else 'es-419'
+    if lang == 'pt': return 'pt-BR' if region == 'br' else 'pt'
+    if lang == 'zh': return 'zh-Hant' if script == 'hant' or (not script and region in ('tw', 'hk', 'mo')) else 'zh-Hans'
+    return None
+def system_lang(): return lang_code(os.environ.get('LC_ALL') or os.environ.get('LC_MESSAGES') or os.environ.get('LANG'))
+def lang_name(code): return dict(LANG_CODES).get(code, code or 'English (US)')
+def game_langs(pack):
+    """the languages a game ships (game.tsv `languages`), [] when unknown"""
+    rows = tsv_rows(gtsv(pack), 'languages') if pack else []
+    return rows[0][1].split() if rows and len(rows[0]) > 1 else []
+
 OPTIONS = [
     ('Picture and speed', None),
     ('DM_OPMODE', 'Mode', 'How the game thinks it is played. Docked is heavier.', [('handheld', 'Handheld'), ('docked', 'Docked (TV)')], 'Handheld', None),
@@ -132,6 +158,8 @@ OPTIONS = [
     ('Overlay and window', None),
     ('NX_OVERLAY', 'Performance overlay', 'fps, frame time, temperatures and memory in a corner (MangoHud).', [('0', 'Off'), ('1', 'On')], 'Off', None),
     ('NX_WINDOW', 'Window', '', [('1280x720', 'Window 1280x720'), ('1920x1080', 'Window 1920x1080')], 'Full screen', None),
+    ('Game', None),
+    ('DM_LANG', 'Game language', 'The language the game is shown in (it keeps to the ones it ships).', LANG_CODES, "The system's language", None),
     ('Memory and device', None),
     ('DM_MEM_FILEBACK', 'RAM saver', "Keeps part of the game's data in a file on the storage instead of in memory.", [('1', 'On'), ('0', 'Off')], 'On', None),
     ('DM_MEM_FILEBACK_KINDS', 'RAM saver moves', '', [('shader,texture', 'Shaders and textures (most saving)'), ('shader', 'Shaders only (fewer writes)')],

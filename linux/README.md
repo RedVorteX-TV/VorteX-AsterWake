@@ -274,6 +274,15 @@ before the launcher runs, with nothing on screen. The launcher writes each start
 `~/.local/share/asterwake/launcher.log`; a host that cannot open a window logs the display environment and ends
 (`NX_NO_WINDOW_OK=1` runs on without a picture).
 
+## Game language
+
+The game is shown in the system's language (`LC_ALL`, `LC_MESSAGES` or `LANG`: `es_ES.UTF-8` gives Spanish, `es_MX` Latin
+American Spanish), as the Android launcher takes the phone's. Settings › Game language (every game, or one game's own
+settings, which list only the languages that game ships) or `DM_LANG=<code>` in `settings.env` chooses another: `ja`,
+`en-US`, `en-GB`, `fr`, `fr-CA`, `de`, `it`, `es`, `es-419`, `nl`, `pt`, `pt-BR`, `ru`, `ko`, `zh-Hans`, `zh-Hant`, `pl`, `th`.
+A language the game does not ship falls back to the nearest one it has (`hle_oe.c` `dm_lang_limit`). Before, the
+AppImage set nothing and every game ran in English (US).
+
 ## White 3D scene: the GPU memory helper
 
 On devices with the `msm` GPU driver (Snapdragon: Odin 3 and others), the kernel can swap GPU buffers out under

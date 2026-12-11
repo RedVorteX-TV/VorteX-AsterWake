@@ -47,6 +47,9 @@ write_settings() { mkdir -p "$CONF"
 # One game only: put the same lines in <title ID>.env next to this file (it wins over this file).
 
 # ---- Picture and speed --------------------------------------------------------------------------------------------
+#DM_LANG=es
+#   The game's language: ja, en-US, en-GB, fr, fr-CA, de, it, es, es-419, nl, pt, pt-BR, ru, ko, zh-Hans, zh-Hant, pl, th
+#   (the game keeps to the ones it ships). Default: the system's language.
 #DM_OPMODE=handheld
 #   How the game thinks it is played. handheld = the console in hand (the game draws at 720p, lighter), docked = on a TV
 #   (1080p or more, heavier). Default: handheld.
@@ -373,6 +376,13 @@ if [ -n "${NX_SCENE:-}" ]; then
 fi
 setdef DM_VK_PRUNE_MS 3   # texture cache evictions spread over frames: all at once they froze a frame for about a second
 setdef DM_OPMODE handheld; setdef DM_GRAPHICS_SCALE 2; setdef DM_MEM_FILEBACK 1; setdef DM_MEM_FILEBACK_KINDS shader,texture
+# The game's language (settings.env DM_LANG, the launcher's Settings › Game language): by default the system's (LC_ALL, LC_MESSAGES, LANG: es_ES.UTF-8 is es), as the
+# Android launcher takes the phone's; the host maps the tag to the console's code (hle_oe.c dm_lang_code) and keeps to the languages the game ships. C / POSIX: en-US
+if [ -z "${DM_LANG:-}" ]; then
+  sl=${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}; sl=${sl%%.*}; sl=${sl%%@*}
+  case "$sl" in ""|C|POSIX) ;; *) export DM_LANG="$sl";; esac
+fi
+note "game language: ${DM_LANG:-en-US (default)}"
 # A handheld whose built-in pad reaches programs only as Steam Input's virtual pad (28de:11ff; InputPlumber images such as ArmadaOS, with Steam running): SDL
 # ignores that pad unless this hint is set, which Steam sets for what it starts; started from the desktop, the game otherwise saw no pad at all ("0 joysticks")
 setdef SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD 1

@@ -208,6 +208,7 @@ class App(Adw.Application):
         elif st == 'run':
             row.append(self.button('Play', lambda *_: self.play(e['pack']), 'suggested-action'))
         if st != 'nohost' and self.busy != i:
+            row.append(self.button('Language: ' + self.lang_text(i), lambda *_: self.open_lang(i, name, e.get('pack'))))
             row.append(self.button('Game settings', lambda *_: self.open_settings(i, name, e.get('pack'))))
             if st == 'run':
                 if name + STEAM_SUFFIX not in self.in_steam and steam_shortcut: row.append(self.button('Add to Steam', lambda *_: self.add_steam(i, name)))
@@ -302,6 +303,32 @@ class App(Adw.Application):
         dl = Adw.AlertDialog(heading='Asterwake', body=text); dl.add_response('ok', 'OK')
         def done(*_): self.dialog = None
         dl.connect('response', done); self.dialog = dl; dl.present(self.win)
+
+    # ---- the game's language, one tap from the card: a list of the languages the game ships (DM_LANG in <ID>.env; "Default" follows Settings, then the system's)
+    def lang_text(self, i):
+        v = env_read(os.path.join(CONF, i + '.env')).get('DM_LANG') or env_read(os.path.join(CONF, 'settings.env')).get('DM_LANG')
+        return lang_name(v) if v else lang_name(system_lang() or 'en-US')
+
+    def open_lang(self, i, name, pack):
+        path = os.path.join(CONF, i + '.env'); cur = env_read(path).get('DM_LANG')
+        every = env_read(os.path.join(CONF, 'settings.env')).get('DM_LANG'); sl = system_lang()
+        langs = game_langs(pack)
+        dflt = 'Default: ' + (f'{lang_name(every)} (Settings)' if every else f"the system's ({lang_name(sl)})" if sl else 'English (US)')
+        g = Adw.PreferencesGroup(title='Game language', description='The language the game is shown in. Takes effect at the next start.')
+        first = None
+        for code, text in [(None, dflt)] + [(c, n) for c, n in LANG_CODES if not langs or c in langs]:
+            r = Adw.ActionRow(title=text, activatable=True)
+            if code == cur: r.add_suffix(Gtk.Label(label='✓', css_classes=['aw-ok'])); first = r
+            def pick(_r, code=code):
+                try: env_write(path, {'DM_LANG': code}, GAME_ENV_HEADER)
+                except OSError as ex: self.tell(f'Could not save {tilde(path)}: {ex}'); return
+                print(f'language: {i} DM_LANG={code or "(default)"}', flush=True)
+                self.nav.pop(); self.refresh(); GLib.idle_add(self.focus_first)
+            r.connect('activated', pick); g.add(r); first = first or r
+        page = Adw.PreferencesPage(); page.add(g)
+        title = f'{name}: language'
+        self.nav.push(Adw.NavigationPage(title=title, tag='lang', child=self.toolbar(title, page)))
+        GLib.idle_add(lambda: (first.grab_focus(), False)[1])
 
     # ---- the settings page (one game: <ID>.env; every game: settings.env)
     def open_settings(self, i, name, pack):

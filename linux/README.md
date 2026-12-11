@@ -286,7 +286,7 @@ game's settings file reads it from the pack. Keep the **RAM saver** on (the defa
 
 The game is shown in the system's language (`LC_ALL`, `LC_MESSAGES` or `LANG`: `es_ES.UTF-8` gives Spanish, `es_MX` Latin
 American Spanish), as the Android launcher takes the phone's. Settings › Game language (every game, or one game's own
-settings, which list only the languages that game ships) or `DM_LANG=<code>` in `settings.env` chooses another: `ja`,
+settings, which list only the languages that game ships; the game's card has a **Language** button for it too, next to Play) or `DM_LANG=<code>` in `settings.env` chooses another: `ja`,
 `en-US`, `en-GB`, `fr`, `fr-CA`, `de`, `it`, `es`, `es-419`, `nl`, `pt`, `pt-BR`, `ru`, `ko`, `zh-Hans`, `zh-Hant`, `pl`, `th`.
 A language the game does not ship falls back to the nearest one it has (`hle_oe.c` `dm_lang_limit`). Before, the
 AppImage set nothing and every game ran in English (US).

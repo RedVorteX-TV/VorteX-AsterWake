@@ -99,6 +99,9 @@ write_settings() { mkdir -p "$CONF"
 #NX_GOVERNOR=schedutil
 #   CPU speed policy while a game runs. schedutil = balanced (default), performance = always fastest (hotter),
 #   0 = leave the system's own. Needs the governor helper (installed once with sudo; see the README).
+#NX_SHLIB_LOCAL=0
+#   The shader library is read from the pack where it is. Default: a pack on a microSD card or USB drive has its library
+#   copied once to internal storage (about 700 MB for Ocarina of Time): read from a card it caused hitches as new areas came into view.
 #NX_GPU_SWAP=1
 #   White-screen fix: 0 = the GPU's memory stays out of swap while a game runs, 1 = leave the system's own.
 #   Default: 0 on an Adreno 830 (Odin 3), 1 elsewhere. Needs the GPU memory helper (installed once; see the README).
@@ -429,6 +432,26 @@ export DM_SAVE="$DATA/save" DM_TEMP="$DATA/temp" DM_ROOT="$DATA/root" DM_AOC_DIR
 LOG="$DATA/logs/$(date +%Y%m%d-%H%M%S).log"
 ls -t "$DATA/logs"/*.log 2>/dev/null | tail -n +10 | while IFS= read -r f; do rm -f "$f"; done   # the newest 9 stay
 cd "$PACK" || die "cannot enter $PACK"
+# The shader library on internal storage (NX_SHLIB_LOCAL=0: read it where the pack is). The host maps the library (about 700 MB for Ocarina of Time) and reads each
+# shader's pages the first time a pipeline needs them; from a microSD card that read stood in the frame: 100-2,700 ms hitches as new areas came into view (Odin 3, a
+# walk through Kokiri Forest: 8.7 s of long frames with new pipelines from the card, 1.9 s from internal storage). So when the pack is on another file system than the
+# game's data folder (a card, a USB drive), its library is copied there once (again when the pack's changes) and the host is given the copy
+if [ "${NX_SHLIB_LOCAL:-1}" != 0 ] && [ -z "${DM_VK_SHLIB:-}" ]; then
+  src=; nl=0; for f in "$PACK"/shaders/*/dmsh_vk.lib; do [ -f "$f" ] && { src=$f; nl=$((nl + 1)); }; done
+  if [ $nl = 1 ] && [ "$(stat -c %d "$PACK" 2>/dev/null)" != "$(stat -c %d "$DATA" 2>/dev/null)" ]; then
+    ch=$(basename "$(dirname "$src")"); dst="$DATA/shlib/$ch/dmsh_vk.lib"; stamp="$(stat -c '%s %Y' "$src")"
+    if [ "$(cat "$dst.stamp" 2>/dev/null)" != "$stamp" ] || [ ! -f "$dst" ]; then
+      rm -rf "$DATA/shlib"; mkdir -p "$DATA/shlib/$ch"
+      need=$(( $(stat -c %s "$src") / 1048576 + 512 )); free=$(df -Pm "$DATA" | awk 'NR==2{print $4}')
+      if [ "${free:-0}" -gt "$need" ]; then
+        note "shader library: copying $src to internal storage ($((need - 512)) MiB, once)"; t0=$(date +%s)
+        if cp "$src" "$dst.tmp" && mv "$dst.tmp" "$dst"; then echo "$stamp" > "$dst.stamp"; note "shader library: copied in $(( $(date +%s) - t0 )) s"
+        else rm -f "$dst.tmp"; note "shader library: the copy failed: read from the pack"; fi
+      else note "shader library: not copied, $free MiB free on internal storage (needs $need): read from the pack"; fi
+    fi
+    [ -f "$dst" ] && [ "$(cat "$dst.stamp" 2>/dev/null)" = "$stamp" ] && export DM_VK_SHLIB="$dst" && note "shader library: the internal copy $dst"
+  fi
+fi
 # One run of a game at a time: a second start (a double tap on the launcher) would not fit in memory beside the first (the kernel's OOM killer ended one
 # on a 12 GB device). The lock is held by this shell for the host's whole run and goes with it
 exec 9>"$DATA/.running"
@@ -441,7 +464,7 @@ fi
 GOV=/usr/local/sbin/asterwake-governor; [ -x "$GOV" ] || GOV=/usr/local/sbin/banananative-governor; gov=0   # (the helper of the earlier name until it is installed again)
 case "${NX_GOVERNOR:-schedutil}" in performance) g=performance;; 0|off|no) g=;; *) g=schedutil;; esac
 if [ -n "$g" ] && [ -x "$GOV" ] && sudo -n "$GOV" on $g 2>/dev/null; then gov=1; note "CPU governor: $g while the game runs"; fi
-# While the game runs, the msm GPU driver keeps GPU buffers out of swap (NX_GPU_SWAP=1: leave it; the default depends on the GPU, below), when the helper is installed (linux/tools/install-gpumem-helper.sh,
+# While the game runs, the msm GPU driver keeps GPU buffers out of swap (NX_GPU_SWAP=1: leave it; the default depends on the GPU, below), when the helper is installed (linux/appimage/install-gpumem-helper.sh,
 # or the launcher's "Fix the white screen"): after a swap-in the GPU kept reading the old pages, and Ocarina of Time's 3D scene stayed white (linux/pantalla-blanca-oot.md)
 # Default on where it was measured (Adreno 830: white in 6 of 9 runs, 0 of 10 with it); elsewhere NX_GPU_SWAP=0 turns it on
 GPM=/etc/asterwake/asterwake-gpumem; gpm=0; gsw=1

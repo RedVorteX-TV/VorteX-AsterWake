@@ -274,6 +274,14 @@ before the launcher runs, with nothing on screen. The launcher writes each start
 `~/.local/share/asterwake/launcher.log`; a host that cannot open a window logs the display environment and ends
 (`NX_NO_WINDOW_OK=1` runs on without a picture).
 
+## Shader library on internal storage
+
+A pack on a microSD card or USB drive has its shader library (about 700 MB for Ocarina of Time) copied once to
+`~/.local/share/asterwake/<title ID>/shlib` at the first start (a few seconds, again when the pack's library changes): read from a
+card, the first use of each shader stood in the frame and the game hitched as new areas came into view. `NX_SHLIB_LOCAL=0` in the
+game's settings file reads it from the pack. Keep the **RAM saver** on (the default): with it off Ocarina of Time left under
+100 MiB free in the 3D world and hitched on every allocation.
+
 ## Game language
 
 The game is shown in the system's language (`LC_ALL`, `LC_MESSAGES` or `LANG`: `es_ES.UTF-8` gives Spanish, `es_MX` Latin

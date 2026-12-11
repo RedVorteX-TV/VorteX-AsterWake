@@ -76,6 +76,24 @@ two 960x540 passes of about 515 draws at 5.7 ms each and two of about 280 at 4.6
 options (`DM_VK_PROFILE_EDITS`, `DM_VK_MESH_PAYLOAD_DIRECT`, `DM_VK_RAWLOAD`) 31.0, and their first start rebuilds the pipelines
 (410 s). `TU_DEBUG=sysmem` 29.3, `TU_DEBUG=gmem` 26.2. The profile now recommends Skip occlusion counts on this GPU (`game.tsv`).
 
+### Hitches walking through Kokiri Forest (2026-12-11)
+
+Route: `~/asterwake-test/route.sh` walks Link for 50 s from the forest start (`DM_LOG=pso`, the `[longframe]` lines). The pipelines
+themselves were not the cost: they were all in the pipeline cache (0.1-6 ms each to make). What stood in the frames:
+- **The shader library read from the microSD card.** The host maps it (700 MB) and reads each shader's pages the first time a
+  pipeline needs them: 100-2,700 ms frames as new areas came into view. Long frames with new pipelines: 8.7 s from the card,
+  1.9-2.3 s from internal storage. `AppRun` now copies the library once to `~/.local/share/asterwake/<ID>/shlib` when the pack is on
+  another file system (8 s; again when the pack's library changes; `NX_SHLIB_LOCAL=0` reads it where it is).
+- **RAM saver off** (`DM_MEM_FILEBACK=0` in the game's settings): MemAvailable fell to 28-117 MiB in the 3D world, and every
+  allocation waited for reclaim (a 64 MiB image block 684 ms, 1.4 s frames). With it on, at least 1.2 GB stayed free.
+- **New 64 MiB image memory blocks** were allocated in the frame that needed them: now a thread of its own keeps one spare block
+  ready (`vka_imgmem.c`, `DM_VK_IMGMEM_SPARE`, default 1); block time in long frames 0.4-1.4 s → 0.
+
+Long frames over the 50 s walk, total (over 250 ms): card + RAM saver off 24.5 s (20); internal library + RAM saver on 12.2 s
+(10); with the spare block too 10.0 s (6), fps avg 28.4-28.9, low 10 % 24.8-25.8 (before 23.8 / 11.1). Background pipelines
+(`DM_VK_PSO_ASYNC=2`) changed nothing measurable (10.0 and 15.2 s). What remains is the game's own loading (its `ARes Loader`
+threads, guest waits) and host pool placement at area changes.
+
 Resolved 2026-12-11 (cause: the kernel's msm driver swaps GPU buffers out under memory pressure and the GPU keeps reading the old pages after swap-in, so CPU and GPU see different memory, e.g. the exposure texture stuck at its reset value; `echo N > /sys/module/msm/parameters/enable_eviction` as root gave 0 white runs of 10 against 6 of 9; the AppImage does it only while a game runs once its helper is installed: launcher button “Fix the white screen”, see README.md; the whole story, in Spanish: [pantalla-blanca-oot.md](pantalla-blanca-oot.md)). Before: in some runs the 3D scene goes white outdoors a few seconds after the load and stays white (the HUD right, the
 scene faint under it: over-exposed). Kokiri Forest standing still, shot at 100 s (`~/asterwake-test/idle.sh`), 2026-12-10:
 - Before `DM_VK_IMG_GPU_PSI` defaulted to 0 on Linux: white in about 13 of 22 runs. With it: white in 8 of 29. Forcing the old

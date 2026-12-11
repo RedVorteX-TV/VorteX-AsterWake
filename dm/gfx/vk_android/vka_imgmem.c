@@ -64,9 +64,52 @@ static VkResult dedicated(VkImage img, uint32_t type, const VkMemoryRequirements
     pthread_mutex_lock(&g_imu); S.ded++; S.ded_bytes += mr->size; pthread_mutex_unlock(&g_imu);
     return VK_SUCCESS;
 }
+// Spare blocks (DM_VK_IMGMEM_SPARE, restart, default 1): a 64 MiB vkAllocateMemory under memory pressure took 300-700 ms on the Odin 3 (Turnip, zram; the kernel reclaims
+// before it hands the pages over), on the replay thread, in the frame that first needed the block: a whole-frame hitch at each new area of Ocarina of Time (684 ms for one
+// block in a 1.4 s frame). So a thread of its own keeps one empty block of each memory type ready: when an image takes the first units of an empty block (the spare) or a
+// block had to be made on the frame path, the thread allocates the next one. The free path already keeps one empty block a memory type (vka_imem_free), so this costs no
+// more memory than that block. Lock order: g_imu, then g_sp_mu
+static int avoided(const iblock *b);
+static pthread_mutex_t g_sp_mu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_sp_cv = PTHREAD_COND_INITIALIZER;
+static uint32_t g_sp_want; static int g_sp_on = -1;   // g_sp_want: memory types whose spare the thread makes next (bits; under g_sp_mu)
+static _Atomic uint64_t g_sp_made, g_sp_ns, g_sp_dropped;
+static int has_empty(uint32_t type) { for (iblock *x = g_blocks[type]; x; x = x->next) if (vke_empty(&x->free) && !avoided(x)) return 1; return 0; }   // caller holds g_imu
+static void *spare_main(void *arg) {
+    (void)arg;
+    for (;;) {
+        pthread_mutex_lock(&g_sp_mu);
+        while (!g_sp_want) pthread_cond_wait(&g_sp_cv, &g_sp_mu);
+        uint32_t type = (uint32_t)__builtin_ctz(g_sp_want); g_sp_want &= ~(1u << type);
+        pthread_mutex_unlock(&g_sp_mu);
+        pthread_mutex_lock(&g_imu); int need = !has_empty(type); pthread_mutex_unlock(&g_imu);
+        if (!need) continue;
+        iblock *nb = calloc(1, sizeof *nb);
+        VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = BLOCK, .memoryTypeIndex = type};
+        uint64_t t0 = now_ns();
+        int ok = nb && vke_init(&nb->free, (uint32_t)(BLOCK / UNIT)) && !vk.vkAllocateMemory(V.dev, &ai, NULL, &nb->dm);
+        atomic_fetch_add_explicit(&g_sp_ns, now_ns() - t0, memory_order_relaxed);
+        if (!ok) { if (nb) { vke_fini(&nb->free); free(nb); } continue; }   // (no memory now: the frame path makes its block as before)
+        pthread_mutex_lock(&g_imu);
+        if (!has_empty(type)) { nb->type = type; nb->next = g_blocks[type]; g_blocks[type] = nb; S.blocks++; nb = NULL; atomic_fetch_add_explicit(&g_sp_made, 1, memory_order_relaxed); }
+        pthread_mutex_unlock(&g_imu);
+        if (nb) { vk.vkFreeMemory(V.dev, nb->dm, NULL); vke_fini(&nb->free); free(nb); atomic_fetch_add_explicit(&g_sp_dropped, 1, memory_order_relaxed); }
+    }
+    return NULL;
+}
+static void spare_want(uint32_t type) {   // caller may hold g_imu
+    if (g_sp_on < 0) {
+        g_sp_on = VKA_ENV("DM_VK_IMGMEM_SPARE", 1) != 0;
+        if (g_sp_on) { pthread_t t; pthread_attr_t at; pthread_attr_init(&at); pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
+                       if (pthread_create(&t, &at, spare_main, NULL)) g_sp_on = 0; else pthread_setname_np(t, "vk-imem-spare"); pthread_attr_destroy(&at); }
+    }
+    if (!g_sp_on || type >= 32) return;
+    pthread_mutex_lock(&g_sp_mu); g_sp_want |= 1u << type; pthread_cond_signal(&g_sp_cv); pthread_mutex_unlock(&g_sp_mu);
+}
 static int take(iblock *b, uint32_t n, uint32_t al, const VkMemoryRequirements *mr, vka_imem *m) {   // n units of b (caller holds g_imu): 1, or 0 when they do not fit
+    int was_empty = vke_empty(&b->free);
     int64_t u = vke_alloc(&b->free, n, al);
     if (u < 0) return 0;
+    if (was_empty) spare_want(b->type);   // the spare is in use now: the next one is made beside the game
     S.runs++; S.run_bytes += n * UNIT; S.req_bytes += mr->size; b->runs++;
     m->dm = b->dm; m->off = (uint64_t)u * UNIT; m->blk = b; m->units = n; m->size = mr->size;
     return 1;
@@ -112,7 +155,7 @@ VkResult vka_imem_bind(VkImage img, uint32_t type, const VkMemoryRequirements *m
         if (nb && !ok) nb->dm = VK_NULL_HANDLE;
         pthread_mutex_lock(&g_imu);
         got = place(type, n, al, mr, m);
-        if (!got && ok) { nb->type = type; nb->next = g_blocks[type]; g_blocks[type] = nb; S.blocks++; got = take(nb, n, al, mr, m); nb = NULL; }
+        if (!got && ok) { nb->type = type; nb->next = g_blocks[type]; g_blocks[type] = nb; S.blocks++; got = take(nb, n, al, mr, m); nb = NULL; }   // (take asks for the next spare)
         if (!ok) S.fail++;
         pthread_mutex_unlock(&g_imu);
         if (nb) { if (nb->dm) vk.vkFreeMemory(V.dev, nb->dm, NULL); vke_fini(&nb->free); free(nb); }   // not needed (another thread's block had room) or not allocated
@@ -203,6 +246,8 @@ void vka_imem_stats(char *o, size_t n) {
     { size_t l = strlen(o); snprintf(o + l, n - l, "; blocks of %llu MiB, %llu under a quarter used (%llu images in them), %s", (unsigned long long)(BLOCK >> 20),
                                      (unsigned long long)lo, (unsigned long long)lo_img, VKA_ENV("DM_VK_IMGMEM_FIT", 1) ? "fullest first" : "newest first"); }
     if (S.fail) { size_t l = strlen(o); snprintf(o + l, n - l, "; %llu block allocations failed (those images dedicated)", (unsigned long long)S.fail); }
+    if (g_sp_on > 0) { size_t l = strlen(o); snprintf(o + l, n - l, "; spare blocks made beside the game %llu (%.0f ms), not needed %llu (DM_VK_IMGMEM_SPARE)",
+                                          (unsigned long long)atomic_load(&g_sp_made), atomic_load(&g_sp_ns) / 1e6, (unsigned long long)atomic_load(&g_sp_dropped)); }
     if (Z.made) { uint64_t zi, za, zb, zs; vkz_stats(&Z, &zi, &za, &zb, &zs); size_t l = strlen(o);
         snprintf(o + l, n - l, "; zero-shared: %llu images in %llu allocations (%.0f MiB, %.0f MiB saved), %llu made their own", (unsigned long long)zi, (unsigned long long)za, zb / 1048576.0, zs / 1048576.0, (unsigned long long)Z.owned); }
     pthread_mutex_unlock(&g_imu);

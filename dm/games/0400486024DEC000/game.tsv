@@ -249,9 +249,20 @@ option	DM_VK_PSO_SLOTS	One background compile at a time	Pipelines compile one at
 option	DM_VK_RC_GPU	GPU occlusion culling	The GPU skips hidden draws itself: Castle Town 21.8-22.2 fps against 19.4-19.5 (Turnip)	restart
 option	DM_MEM_KEEP_MB	Limit background read-ahead	Limits file-backed pool read-ahead to 8 MiB/s for steadier frame timing (Turnip)	restart value=8
 option	DM_VK_UNPLACE_ASYNC	Release memory pools in background	Returns freed graphics memory on a worker to reduce hitches (Turnip)	restart
+option	DM_VK_MESH_EMU_SOA	Mesh vertices in rows	Mesh draws through compute store each vertex word of a workgroup's 32 vertices side by side. Same picture	live
+option	DM_VK_MESH_EMU_SEARCH	Short mesh task search	Each mesh workgroup through compute finds its task in only the search steps it needs. Same picture	live
 # Any driver on this GPU: each option's own measurement is in its description above (AYN Thor; README.md "Asterwake on Adreno 740")
 recommend	gpu.vendor=0x5143,gpu.device=0x43050a01	option.DM_VK_PROFILE_EDITS=on	option.DM_VK_MESH_PAYLOAD_DIRECT=on	option.DM_QOS_MAP=on	option.DM_VK_IMG_PARK=on
+# README.md "Asterwake on Adreno 830 (AYN Odin 3, aarch64 Linux)".
 # AYN Odin 3 (Adreno 830, 0x44050000) with Turnip (Mesa 26.3.1, the aarch64 Linux host, Balanced power profile, GPU at its 1100 MHz top), Kokiri Forest outdoors at
 # Performance, standing: Skip occlusion counts 44.1-44.5 fps against 28.3-29.9 (GPU-bound: Turnip idles the GPU after each counted query, as on the Thor). GPU occlusion
 # culling alone changed nothing (29.6). The picture is the same (every hidden-object test reads as visible: more draws, no wait) (2026-12-10)
 recommend	gpu.vendor=0x5143,gpu.device=0x44050000,driver.id=18	fps_cap=60	upscaler=sgsr1	option.DM_VK_OCCLUSION=on
+# README.md "Asterwake on Adreno 830 (AYN Odin 3, aarch64 Linux)".
+# The same Odin 3 (Turnip, Mesa 26.3.1, ArmadaOS power-saver: GPU capped at 832 MHz, CPU 1.8-2.0 GHz), Hyrule Field by the castle gate, standing (2026-12-11): the
+# Adreno 740 options above together, with the mesh vertices component-major and the short task search, 37.6 fps (GPU 24.8 ms a frame) against 39.3-40.3 in six runs
+# (GPU 23.3-24.2 ms; the mesh steps 9.4 -> 8.0 ms). The deferred edge check took the field's first frames from 162 ms of edge hashing on the replay thread (107 ms in one
+# frame) to none; in a player's 26-minute log one area load spent 818 ms of a 1.8 s frame hashing the edges of 685 new textures (page faults one at a time). Profile
+# edits and faster shader memory reads build updated pipelines once, on the first start. Not taken: GPU occlusion culling (no occlusion counts on this GPU anyway),
+# one background compile and one prewarm thread (the Thor lost the device with more; not seen here)
+recommend	gpu.vendor=0x5143,gpu.device=0x44050000,driver.id=18	option.DM_VK_PROFILE_EDITS=on	option.DM_VK_MESH_PAYLOAD_DIRECT=on	option.DM_QOS_MAP=on	option.DM_VK_IMG_PARK=on	option.DM_VK_RAWLOAD=on	option.DM_OOT_SHORT_YIELD=on	option.DM_VK_REPLAY_HOT=on	option.DM_VK_PUSH_DELTA=on	option.DM_VK_FIRST_EDGES_AFTER_UPLOAD=on	option.DM_VK_OOT_LIGHT_ATLAS_PREFETCH=on	option.DM_VK_UNPLACE_ASYNC=on	option.DM_VK_MESH_EMU_SOA=on	option.DM_VK_MESH_EMU_SEARCH=on

@@ -3769,6 +3769,15 @@ static VkImageView view_of(const treg_ent *e, vka_img *im, int vt_want, int stor
     VkImageViewType vt = vt_want >= 0 ? (VkImageViewType)vt_want : view_type(tgt, na);
     // What the image's type lets the view be (img_create: 3D for a 3D target, 1D for the 1D targets, cube-compatible for square 2D images of whole cubes)
     int img3d = im->d.target == NVN_TEXTURE_TARGET_3D;
+    // A 3D texture a shader reads as a 2D array (or 2D): its slices of the view's first level as the layers, through a 2D-array view of the image, which a 3D texture the
+    // game draws into has (VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT, img_create; one level, Vulkan 1.1). Ocarina of Time binds a 512x512x64 RGBA8 target that it draws
+    // slice by slice to shader 9b310b3349825e9a's 2D-array slot 257: it read as unbound (zeros) there. DM_VK_3D_AS_ARRAY=0 (live): unbound, as before
+    if (img3d && !storage && (vt == VK_IMAGE_VIEW_TYPE_2D_ARRAY || vt == VK_IMAGE_VIEW_TYPE_2D) && (im->cflags & VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT) && VKA_ENV("DM_VK_3D_AS_ARRAY", 1)) {
+        uint32_t ns = vka_img_slices(im, l0 - im->lvk), s0 = v && v->set_layers ? v->min_layer : 0;
+        if (s0 >= ns) return VK_NULL_HANDLE;
+        static _Atomic int noted; if (!atomic_exchange(&noted, 1)) VLOG("3D texture serial %llu (%ux%ux%u) read as a 2D %s: its %u slices as layers (DM_VK_3D_AS_ARRAY)", (unsigned long long)im->serial, im->w, im->h, im->depth, vt == VK_IMAGE_VIEW_TYPE_2D ? "texture" : "array", ns - s0);
+        return image_view(im, ovr ? ovr : e->img ? f.vk : f.view, vt, VK_IMAGE_ASPECT_COLOR_BIT, l0, 1, s0, vt == VK_IMAGE_VIEW_TYPE_2D ? 1 : ns - s0, &m, actual);
+    }
     if ((vt == VK_IMAGE_VIEW_TYPE_3D) != img3d || vt == VK_IMAGE_VIEW_TYPE_1D || vt == VK_IMAGE_VIEW_TYPE_1D_ARRAY) return VK_NULL_HANDLE;   // no 1D images (img_create)
     if (vt == VK_IMAGE_VIEW_TYPE_CUBE || vt == VK_IMAGE_VIEW_TYPE_CUBE_ARRAY) {
         if (im->w != im->h || im->layers < 6 || im->layers % 6 || im->samples > 1 || na < 6) return VK_NULL_HANDLE;

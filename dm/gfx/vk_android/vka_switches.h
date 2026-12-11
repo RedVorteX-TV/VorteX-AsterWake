@@ -198,6 +198,7 @@
     X(DM_VK_IMG_KEEP_FRAMES,     300, live, tex, "", 0, "=<frames>: while the file-backed pools' deficit gives memory back, every image used in the last that many frames stays (default 300)") \
     X(DM_VK_IMG_LIMIT_MB,        0, live, tex, "", 0, "=<MiB>: the texture cache's limit instead of the measured one and of the profile's low_ram_img_cache_max_mb...") \
     X(DM_VK_IMG_PARK_DRAWN_ONCE, 1, live, tex, "", 0, "=0: a parked GPU-written image the game read long after drawing it expires after DM_VK_IMG_PARK frames like the others (its content is lost: Ocarina's plaid floor); default 1: it stays until a new image is made over its storage or its pool goes") \
+    X(DM_VK_3D_AS_ARRAY,         1, live, tex, "", 0, "0: a 3D texture a shader reads as a 2D array (or 2D) reads as unbound, as before; 1: its slices as layers (vka_tex.c view_of)...") \
     X(DM_VK_IMG_PARK,            0, live, tex, "", 0, "=<frames>: an image whose last texture object was finalized waits that many frames and a new texture object of the same storage and shape takes it again") \
     X(DM_VK_IMG_PSI,             1, live, tex, "", 0, "1 / 0: the texture cache's answer to memory pressure (/proc/pressure/memory): 1 watches it with hysteresis...") \
     X(DM_VK_IMG_PSI_EASE,        VKS_AT_USE, live, tex, "", 0, "=<percent>: the some avg10 below which the pressure policy lets go, once MemAvailable also holds the reserve...") \

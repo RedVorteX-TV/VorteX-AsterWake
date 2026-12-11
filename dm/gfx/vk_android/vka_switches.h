@@ -255,7 +255,7 @@
     X(DM_VK_MESH_EMU_SEARCH,     0, live, shader, "", 0, "0: each mesh workgroup through compute finds its task in all 17 steps of the binary search, as before...") \
     X(DM_VK_MESH_EMU_SOA,        0, live, shader, "", 0, "0: the mesh draws through compute write their vertices vertex-major (word w of vertex v at v x words + w), as...") \
     X(DM_VK_MESH_EMU_START_MB,   16, live, shader, "", 0, "=<MiB>: the least arena a submission's mesh draws through compute get, the size every arena had at the start...") \
-    X(DM_VK_MESH_EMU_VCUT,       0, live, shader, "", 0, "1: a mesh draw that Lower vegetation detail omits (DM_VK_VEGETATION=0, the profile's mesh_vegetation_cut...") \
+    X(DM_VK_MESH_EMU_VCUT,       1, live, shader, "", 0, "1: a mesh draw that Lower vegetation detail omits (DM_VK_VEGETATION=0, the profile's mesh_vegetation_cut...") \
     X(DM_VK_MESH_IND,            1, live, shader, "", 0, "0: draws an indirect mesh draw from its NVN2 record itself (x = count, y = first workgroup: nothing drawn)...") \
     X(DM_VK_MESH_LOG,            0, live, shader, "1", 0, "1: logs each task / mesh / pixel shader triple of a mesh draw once, with its first draw's workgroup count and...") \
     X(DM_VK_MESH_OCCLUSION,      0, live, shader, "", 0, "1: a batch of mesh draws through compute with a task shader the profile's mesh_occlusion lists builds a depth...") \

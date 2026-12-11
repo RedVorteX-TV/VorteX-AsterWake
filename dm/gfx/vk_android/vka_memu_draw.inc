@@ -310,11 +310,12 @@ int vka_memu_batch(int phase, const vka_dstate *d, const p_draw *dw, const uint8
         uint32_t *r = (uint32_t *)(MB.rec.ptr + (size_t)E->rec * VKA_MEMU_REC_WORDS * 4); memset(r, 0, VKA_MEMU_REC_WORDS * 4);
         if (!res) return 1;
         if (mesh_skip(ms->key)) return 1;   // DM_VK_MESH_SKIP (vka_draw.c mesh_skip): the draw site skips it, so as with the vegetation cut below no mesh work
-        // DM_VK_MESH_EMU_VCUT=1 (live, default 0 until verified in motion): a draw the vegetation cut will omit (vka_draw.c vegetation_cut, asked here with the shaders the
+        // DM_VK_MESH_EMU_VCUT=1 (live, default 1 since 2026-12-11: verified walking Hyrule Field on the Odin 3, Turnip; Lower vegetation detail then saved 1.6 of 8.1 ms of mesh
+        // compute standing there, 40.5 -> 43.1 fps, where with 0 it saved nothing): a draw the vegetation cut will omit (vka_draw.c vegetation_cut, asked here with the shaders the
         // draw site resolves) keeps its entry, so no pass is split for it, and gets no mesh work: its record stays zero and its entry not ok, as for a draw whose shaders
         // did not resolve. The cut takes only draws whose shaders write no memory, so the work left out wrote the arena alone. 0: its task and mesh compute run and the
         // draw site drops what they wrote (as before: about a quarter of Ocarina of Time's mesh draws in the castle grounds with Full vegetation off)
-        if (VKA_ENV("DM_VK_MESH_EMU_VCUT", 0)) {
+        if (VKA_ENV("DM_VK_MESH_EMU_VCUT", 1)) {
             vka_shader *vsh[VKA_NSTAGE] = {0}; unsigned b1 = 0; vsh[6] = ts; vsh[7] = ms;
             if (resolve(d->bst[1], 1, &vsh[1], &b1) && !b1 && vegetation_cut_p(d, vsh)) { vka_memu_n_vcut++; return 1; }
         }

@@ -63,6 +63,14 @@ DEVICE = [
     ('NX_FRAMEGEN_MULT', 'Frames per game frame', '', [(None, '2x'), ('3', '3x'), ('4', '4x')], None),
 ]
 
+# launcher.log (AppRun's own log): what the controller code saw, since Steam shows none of the launcher's output
+def llog(msg):
+    try:
+        import time
+        with open(os.path.join(os.environ.get('XDG_DATA_HOME') or os.path.expanduser('~/.local/share'), 'asterwake', 'launcher.log'), 'a') as f:
+            f.write(time.strftime('%Y-%m-%d %H:%M:%S ') + 'launcher: ' + msg + '\n')
+    except OSError: pass
+
 # ---- the controller: SDL3's gamepad events, read on the GTK main loop (no SDL window: SDL reads the pads by themselves)
 class Pad:
     SOUTH, EAST, WEST, NORTH, BACK, GUIDE, START = 0, 1, 2, 3, 4, 5, 6
@@ -79,22 +87,39 @@ class Pad:
         for step in filter(None, os.environ.get('NX_LAUNCHER_KEYS', '').split(',')):
             t, _, b = step.partition(':')
             if hasattr(self, b): GLib.timeout_add(int(float(t) * 1000), lambda b=b: (print('pad:', b, flush=True), self.on(getattr(self, b)), False)[2])
+        llog('controller: SDL3 %s; %s' % ('loaded' if self.sdl else 'missing',
+             ' '.join(f'{k}={v}' for k, v in sorted(os.environ.items()) if k.startswith(('SDL_', 'SteamGameId', 'SteamAppId', 'STEAM_COMPAT_APP', 'GAMESCOPE')))))
+        self.logged = 0
         if not self.sdl: return
         self.sdl.SDL_Init.argtypes = [ctypes.c_uint32]; self.sdl.SDL_Init.restype = ctypes.c_bool
         self.sdl.SDL_PollEvent.argtypes = [ctypes.c_void_p]; self.sdl.SDL_PollEvent.restype = ctypes.c_bool
         self.sdl.SDL_OpenGamepad.argtypes = [ctypes.c_uint32]; self.sdl.SDL_OpenGamepad.restype = ctypes.c_void_p
         self.sdl.SDL_CloseGamepad.argtypes = [ctypes.c_void_p]
-        if not self.sdl.SDL_Init(0x2000): self.sdl = None; return   # SDL_INIT_GAMEPAD
+        self.sdl.SDL_GetError.restype = ctypes.c_char_p
+        self.sdl.SDL_GetGamepadName.argtypes = [ctypes.c_void_p]; self.sdl.SDL_GetGamepadName.restype = ctypes.c_char_p
+        for f in ('SDL_GetGamepadVendor', 'SDL_GetGamepadProduct'): getattr(self.sdl, f).argtypes = [ctypes.c_void_p]; getattr(self.sdl, f).restype = ctypes.c_uint16
+        if not self.sdl.SDL_Init(0x2000): llog('controller: SDL_Init failed: %s' % self.sdl.SDL_GetError()); self.sdl = None; return   # SDL_INIT_GAMEPAD
         self.ev = ctypes.create_string_buffer(128)
         GLib.timeout_add(16, self.poll)
 
-    def poll(self):
+    def poll(self):   # (an exception must not end the GLib source: the controller would stop for good)
+        try: self.poll1()
+        except Exception as e:
+            if self.logged < 40: self.logged += 1; llog(f'controller: {type(e).__name__}: {e}')
+        return True
+
+    def poll1(self):
         now = GLib.get_monotonic_time() / 1e6
         while self.sdl.SDL_PollEvent(self.ev):
             raw = self.ev.raw; t = int.from_bytes(raw[0:4], 'little'); which = int.from_bytes(raw[16:20], 'little')
-            if t == self.EV_ADDED and which not in self.pads: self.pads[which] = self.sdl.SDL_OpenGamepad(which)
+            if t == self.EV_ADDED and which not in self.pads:
+                p = self.pads[which] = self.sdl.SDL_OpenGamepad(which)
+                llog('controller: pad %d %s' % (which, f"'{(self.sdl.SDL_GetGamepadName(p) or b'').decode(errors='replace')}' {self.sdl.SDL_GetGamepadVendor(p):04x}:{self.sdl.SDL_GetGamepadProduct(p):04x}" if p else 'not opened: %s' % self.sdl.SDL_GetError()))
             elif t == self.EV_REMOVED and which in self.pads: self.sdl.SDL_CloseGamepad(self.pads.pop(which))
-            elif t == self.EV_DOWN: b = raw[20]; self.held[b] = now + 0.42; self.on(b)
+            elif t == self.EV_DOWN:
+                b = raw[20]; self.held[b] = now + 0.42
+                if self.logged < 12: self.logged += 1; llog(f'controller: button {b} on pad {which}')
+                self.on(b)
             elif t == self.EV_UP: self.held.pop(raw[20], None)
             elif t == self.EV_AXIS and raw[20] in (0, 1):   # the left stick as a d-pad
                 v = int.from_bytes(raw[24:26], 'little', signed=True); a = raw[20]
@@ -106,7 +131,6 @@ class Pad:
                 elif abs(v) < 12000 and was: self.held.pop(was, None); self.axes[a] = None
         for b, at in list(self.held.items()):   # held direction: repeats
             if b in (self.UP, self.DOWN, self.LEFT, self.RIGHT) and now >= at: self.held[b] = now + 0.12; self.on(b)
-        return True
 
 # ---- a setting row: a value out of a list, changed with A / a click (next) or left / right
 class CycleRow(Adw.ActionRow):

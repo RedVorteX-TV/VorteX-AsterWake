@@ -64,13 +64,14 @@ HEAD=$(git -C "$ROOT" rev-parse HEAD)
 git -C "$ROOT" fetch -q upstream 2>/dev/null || true
 BASE=$(git -C "$ROOT" merge-base HEAD upstream/main 2>/dev/null || true)
 # (a game.tsv whose changed lines are all comments or rows other than build / fps_decouple does not count: the rewriter reads only those rows,
-# scripts/pack_android.py; the rest is the host's and the launcher's, built into this image)
+# scripts/pack_android.py; the rest is the host's and the launcher's, built into this image. A game's notes, dm/games/*/*.md, do not count: no packer reads them)
 packer_diff() {
   for f in $(git -C "$ROOT" diff --name-only "$BASE" HEAD -- scripts dm/gfx/tools dm/games linux/tools dm/gfx/nvn/dmsh_chain_vk.h); do
     case "$f" in
       dm/games/*/game.tsv)
         git -C "$ROOT" diff -U0 "$BASE" HEAD -- "$f" | grep -E '^[+-]' | grep -vE '^(\+\+\+|---) ' | sed 's/^[+-]//' |
           grep -qE '^(build|fps_decouple)([[:space:]]|$)' && echo "$f" ;;
+      dm/games/*.md) ;;
       *) echo "$f" ;;
     esac
   done

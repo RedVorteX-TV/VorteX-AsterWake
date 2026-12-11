@@ -1,0 +1,27 @@
+#!/bin/sh
+# asterwake-gpumem on | off   (root; installed by install-gpumem-helper.sh with a sudoers rule for these two calls only)
+# on:  the kernel's msm GPU driver stops swapping GPU buffers out (/sys/module/msm/parameters/enable_eviction = N) while an Asterwake game runs;
+#      the value it had is kept in /run/asterwake-gpumem. A watcher puts it back once no nxhost_<title ID> process is left
+# off: the value it had comes back
+# Why: msm swaps GPU buffers out under memory pressure (zram), and after the swap-in the CPU and the GPU no longer see the same pages of Asterwake's
+# shared memory: the GPU keeps reading what the buffer held before. Ocarina of Time on an Odin 3 (ArmadaOS, kernel 7.2.6): the CPU wrote the exposure
+# every frame, the GPU kept its reset value (50000) and the whole 3D scene stayed white; white in 6 of 9 runs, 0 of 10 with eviction off (2026-12-11).
+# Other games are left alone: the setting is changed only while an Asterwake game runs
+P=/sys/module/msm/parameters/enable_eviction; S=/run/asterwake-gpumem
+case "$1" in
+  on)  [ -w "$P" ] || { echo "asterwake-gpumem: $P not found (no msm GPU driver): nothing to do" >&2; exit 0; }
+       [ -f "$S" ] || cat "$P" > "$S"
+       echo N > "$P"
+       # A watcher of its own puts the value back once no host runs: Steam's "Exit game" kills the launcher with the game, so the launcher's own "off"
+       # never runs there. Root, so that kill does not reach it
+       if ! [ -f "$S.watch" ] || ! kill -0 "$(cat "$S.watch" 2>/dev/null)" 2>/dev/null; then
+         ( trap '' HUP; sleep 20; m=0
+           while [ -f "$S" ]; do if pgrep -f '/nxhost_[0-9A-F]{16}( |$)' >/dev/null; then m=0; else m=$((m+1)); fi; [ $m -ge 2 ] && break; sleep 3; done
+           rm -f "$S.watch"; "$0" off ) </dev/null >/dev/null 2>&1 &
+         echo $! > "$S.watch"
+       fi ;;
+  off) [ -f "$S" ] || exit 0
+       v=$(cat "$S"); case "$v" in Y|N) [ -w "$P" ] && echo "$v" > "$P";; esac
+       rm -f "$S" ;;
+  *)   echo "usage: asterwake-gpumem on | off" >&2; exit 2 ;;
+esac

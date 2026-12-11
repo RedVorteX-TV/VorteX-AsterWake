@@ -57,7 +57,7 @@ if command -v rsvg-convert >/dev/null; then rsvg-convert -w 256 -h 256 "$ROOT/an
 else cp "$ROOT/android/app/src/main/res/drawable-nodpi/ic_launcher_foreground.png" "$APPDIR/asterwake.png"; fi
 cp "$ROOT/LICENSE" "$APPDIR/" 2>/dev/null || true
 cp "$ROOT/linux/README.md" "$APPDIR/README.md"
-mkdir -p "$APPDIR/usr/share/asterwake"; cp "$ROOT/linux/tools/asterwake-governor" "$ROOT/linux/tools/install-governor-helper.sh" "$APPDIR/usr/share/asterwake/"
+mkdir -p "$APPDIR/usr/share/asterwake"; cp "$ROOT/linux/tools/asterwake-governor" "$ROOT/linux/tools/install-governor-helper.sh" "$ROOT/linux/tools/asterwake-gpumem" "$ROOT/linux/tools/install-gpumem-helper.sh" "$APPDIR/usr/share/asterwake/"
 
 # the source Prepare downloads (see the top of this file)
 HEAD=$(git -C "$ROOT" rev-parse HEAD)

@@ -1,6 +1,34 @@
 # Pantalla blanca en Ocarina of Time (Odin 3, Linux): investigación
 
-Estado: **abierto**, menos frecuente que antes. Última actualización: 2026-12-10.
+Estado: **resuelto** (causa en el kernel, apaño en el sistema). Última actualización: 2026-12-11.
+
+## Causa (2026-12-11)
+
+El driver de GPU del kernel (msm) manda a swap (zram) búferes de la GPU cuando hay presión de memoria
+(`/sys/module/msm/parameters/enable_eviction`, por defecto `Y`). En ArmadaOS (kernel 7.2.6, zram de 10,7 GB,
+swappiness 180), al volver de swap la CPU ve páginas nuevas pero la GPU sigue leyendo las viejas: CPU y GPU dejan de ver
+lo mismo en la memoria compartida de Asterwake. Pruebas:
+
+- Con `DM_VK_NANSCAN=1` + `DM_VK_RANGE_WATCH`: en una partida blanca la textura 4x4 RGBA32F de exposición
+  (valor de reinicio 50000, la leen el tone map y el bloom) la escribe la CPU cada frame (≈0,63 / −4,2) sin ningún fallo
+  de página, la GPU no la escribe nunca, y aun así la GPU sigue leyendo 50000 → exposición enorme → todo blanco. En otra
+  partida blanca divergió otra textura (4x4 RGBA8), con el mismo patrón. Por eso el fallo es por partida y para siempre.
+- Con `echo N > /sys/module/msm/parameters/enable_eviction` (root): **0 de 10** partidas blancas, mismos fps; el mismo día
+  sin el cambio, 6 de 9 blancas.
+- Encaja con lo anterior: más presión de memoria (expulsiones del host, `DM_VK_IMG_GPU_PSI=1`) = más blancas.
+
+Arreglo (solo mientras corre un juego de Asterwake, los demás juegos no cambian): el ayudante `asterwake-gpumem`
+(`linux/tools/`, también en el AppImage) pone `enable_eviction` a `N` al empezar a jugar y devuelve el valor anterior al
+salir. Se instala una vez con el botón **Fix the white screen** del lanzador (pide la contraseña con `pkexec`) o con
+`sudo sh install-gpumem-helper.sh $USER` (ver linux/README.md).
+No depende de Asterwake; es un fallo del kernel/driver (mapas de la GPU que no siguen a la página tras el swap).
+
+Descartado el 11-12: el reescalador SGSR (con FSR también sale blanco) y registrar la copia de vuelta de texturas lineales
+como escritura de la GPU (sin efecto). La comparación de `DM_VK_TEX_STATS` de la sesión anterior solo cubría los frames de
+la carga (1398-1403), antes del blanco, así que no descartaba nada.
+
+## Historia de la investigación (antes de encontrar la causa)
+
 
 ## El síntoma
 

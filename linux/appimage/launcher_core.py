@@ -138,6 +138,8 @@ OPTIONS = [
      'Shaders and textures', None),
     ('NX_GOVERNOR', 'CPU speed policy', 'Needs the governor helper (see the README).',
      [('schedutil', 'Balanced (schedutil)'), ('performance', 'Always fastest (hotter)'), ('0', "The system's own")], 'Balanced (schedutil)', None),
+    ('NX_GPU_SWAP', 'White-screen fix', "Keeps the GPU's memory out of swap while a game runs. Needs the GPU memory helper (see the README).",
+     [('0', 'On'), ('1', 'Off')], 'On for an Adreno 830, else off', None),
     ('NX_GAMESCOPE_WSI', "Gamescope's Vulkan layer", 'Game Mode only. It caused GPU faults on the Odin 2.', [('0', 'Off'), ('1', 'On')], 'Off', None),
 ]
 KEY_LINE = re.compile(r'^\s*(#?)\s*([A-Z][A-Z0-9_]*)\s*=(.*)$')
@@ -176,6 +178,13 @@ GAME_ENV_HEADER = """# Asterwake settings for one game (the title ID in this fil
 # Written by the game window's Options; lines KEY=VALUE as in settings.env. A line starting with '#' is switched off."""
 
 STEAM_SUFFIX = steam_shortcut.SUFFIX if steam_shortcut else ' (Asterwake)'
+
+GPUMEM = '/etc/asterwake/asterwake-gpumem'
+def gpumem_needed():   # the msm GPU driver can swap GPU buffers out and the white-screen fix's helper is not installed (linux/tools/asterwake-gpumem)
+    return os.path.exists('/sys/module/msm/parameters/enable_eviction') and not os.access(GPUMEM, os.X_OK)
+def adreno830():   # the GPU the white-screen fix is on by default for (AppRun reads the same device-tree compatible)
+    return any('qcom,adreno-4405' in open(f, 'rb').read().decode('latin-1') for f in glob.glob('/sys/firmware/devicetree/base/soc*/gpu*/compatible'))
+
 
 def in_steam():
     try: return steam_shortcut.shortcut_names() if steam_shortcut else set()

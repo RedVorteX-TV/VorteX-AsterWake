@@ -57,6 +57,8 @@ DEVICE = [
     ('DM_MEM_FILEBACK_KINDS', 'RAM saver moves', '', [(None, 'Default'), ('shader,texture', 'Shaders and textures'), ('shader', 'Shaders only')], None),
     ('NX_GOVERNOR', 'CPU speed policy', 'Needs the governor helper (README). "The system\'s own" leaves the power profile alone.',
      [(None, 'Default (schedutil)'), ('schedutil', 'Balanced (schedutil)'), ('performance', 'Always fastest'), ('0', "The system's own")], None),
+    ('NX_GPU_SWAP', 'White-screen fix', "Keeps the GPU's memory out of swap while a game runs (Ocarina of Time's white 3D scene). Needs the GPU memory helper: Fix the white screen.",
+     [(None, 'Default (on for Adreno 830)'), ('0', 'On'), ('1', 'Off')], None),
     ('NX_FRAMEGEN', 'Frame generation', "Made-up frames between the game's (Lossless Scaling's Lossless.dll).", [(None, 'Off'), ('1', 'On')], None),
     ('NX_FRAMEGEN_MULT', 'Frames per game frame', '', [(None, '2x'), ('3', '3x'), ('4', '4x')], None),
 ]
@@ -146,6 +148,12 @@ class App(Adw.Application):
         self.win.present()
         self.pad = Pad(self.on_pad)
         GLib.idle_add(self.focus_first)
+        # On an Adreno 830 the white-screen fix is on by default: offered at the first start while its helper is missing (once; the button stays)
+        asked = os.path.join(CONF, '.gpumem-asked')
+        if gpumem_needed() and adreno830() and env_read(os.path.join(CONF, 'settings.env')).get('NX_GPU_SWAP') != '1' and not os.path.exists(asked):
+            try: os.makedirs(CONF, exist_ok=True); open(asked, 'w').close()
+            except OSError: pass
+            GLib.timeout_add(600, lambda: (self.fix_white(), False)[1])
 
     def toolbar(self, title, body, buttons=()):
         tv = Adw.ToolbarView(); hb = Adw.HeaderBar(title_widget=Adw.WindowTitle(title=title))
@@ -162,6 +170,8 @@ class App(Adw.Application):
         for text, fn in (('Settings', lambda *_: self.open_settings(None, None, None)), ('Add Asterwake to Steam', lambda *_: self.steam_launcher()),
                          ('Add a game file', lambda *_: self.add_nup())):
             b = Gtk.Button(label=text); b.connect('clicked', fn); btns.append(b)
+        if gpumem_needed():
+            b = Gtk.Button(label='Fix the white screen'); b.connect('clicked', lambda *_: self.fix_white()); btns.append(b); self.fix_btn = b
         if GAME_MODE: btns.append(self.button('Quit', lambda *_: self.quit()))
         self.refresh()
         return Adw.NavigationPage(title='Asterwake', tag='home', child=self.toolbar('Asterwake', sc, btns))
@@ -395,6 +405,27 @@ class App(Adw.Application):
         if r.returncode == 4: self.tell(f'{what} can only be added to Steam from Desktop Mode (Steam cannot be closed from inside Game Mode).'); return
         self.tell((f'{what} is in Steam now: in Game Mode, Library, Non-Steam.' if r.returncode == 0 else f'{what} was not added to Steam.') + (f'\n\n{out}' if out else ''))
         self.refresh()
+
+    # ---- the white-screen fix (linux/tools/install-gpumem-helper.sh through pkexec, once): while a game runs the msm GPU driver keeps GPU buffers out of swap
+    def fix_white(self):
+        def go():
+            inst = os.path.join(APPDIR, 'usr/share/asterwake/install-gpumem-helper.sh')
+            try: p = subprocess.Popen(['pkexec', 'sh', inst, os.environ.get('USER') or os.getlogin()], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            except OSError as e: self.tell(f'pkexec could not start ({e}). In a terminal: sudo sh {inst} $USER'); return
+            def wait():
+                if p.poll() is None: return True
+                out = p.stdout.read().strip()
+                if p.returncode == 0 and not gpumem_needed():
+                    self.tell('Done. From now on, while an Asterwake game runs, the GPU\'s memory stays out of swap; other games are not affected.')
+                    if getattr(self, 'fix_btn', None): self.fix_btn.set_visible(False)
+                else:
+                    self.tell('The fix was not installed' + (' (the password was not given).' if p.returncode in (126, 127) else '.') +
+                              (' In Game Mode the password window may not show: try from Desktop Mode.' if GAME_MODE else '') + f'\n\nIn a terminal: sudo sh {inst} $USER' + (f'\n\n{out}' if out else ''))
+                return False
+            GLib.timeout_add(300, wait)
+        self.ask('Some runs of Ocarina of Time show a white 3D scene: the kernel’s GPU driver swaps GPU memory out and the GPU then reads stale data. '
+                 'The fix keeps the GPU’s memory out of swap, only while an Asterwake game runs. It is installed once and asks for your password (administrator). Install it now?',
+                 'Install', go)
 
     def add_steam(self, i, name): self.steam_run(['--steam', i], name)
     def steam_launcher(self): self.steam_run(['--steam-launcher'], 'Asterwake (this window)')

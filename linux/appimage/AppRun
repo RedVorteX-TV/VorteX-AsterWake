@@ -96,6 +96,9 @@ write_settings() { mkdir -p "$CONF"
 #NX_GOVERNOR=schedutil
 #   CPU speed policy while a game runs. schedutil = balanced (default), performance = always fastest (hotter),
 #   0 = leave the system's own. Needs the governor helper (installed once with sudo; see the README).
+#NX_GPU_SWAP=1
+#   White-screen fix: 0 = the GPU's memory stays out of swap while a game runs, 1 = leave the system's own.
+#   Default: 0 on an Adreno 830 (Odin 3), 1 elsewhere. Needs the GPU memory helper (installed once; see the README).
 #NX_WINDOW=1280x720
 #   A window of that size instead of full screen. Default: full screen.
 #NX_GAMESCOPE_WSI=1
@@ -428,6 +431,15 @@ fi
 GOV=/usr/local/sbin/asterwake-governor; [ -x "$GOV" ] || GOV=/usr/local/sbin/banananative-governor; gov=0   # (the helper of the earlier name until it is installed again)
 case "${NX_GOVERNOR:-schedutil}" in performance) g=performance;; 0|off|no) g=;; *) g=schedutil;; esac
 if [ -n "$g" ] && [ -x "$GOV" ] && sudo -n "$GOV" on $g 2>/dev/null; then gov=1; note "CPU governor: $g while the game runs"; fi
+# While the game runs, the msm GPU driver keeps GPU buffers out of swap (NX_GPU_SWAP=1: leave it; the default depends on the GPU, below), when the helper is installed (linux/tools/install-gpumem-helper.sh,
+# or the launcher's "Fix the white screen"): after a swap-in the GPU kept reading the old pages, and Ocarina of Time's 3D scene stayed white (linux/pantalla-blanca-oot.md)
+# Default on where it was measured (Adreno 830: white in 6 of 9 runs, 0 of 10 with it); elsewhere NX_GPU_SWAP=0 turns it on
+GPM=/etc/asterwake/asterwake-gpumem; gpm=0; gsw=1
+grep -qs 'qcom,adreno-4405' /sys/firmware/devicetree/base/soc*/gpu*/compatible && gsw=0
+if [ -e /sys/module/msm/parameters/enable_eviction ] && [ "${NX_GPU_SWAP:-$gsw}" != 1 ]; then
+  if [ -x "$GPM" ] && sudo -n "$GPM" on 2>/dev/null; then gpm=1; note "GPU buffers kept out of swap while the game runs (white-screen fix)"
+  else note "white-screen fix not installed: the msm GPU driver may swap GPU buffers out and leave the 3D scene white (launcher: Fix the white screen)"; fi
+fi
 echo "Asterwake: $NAME ($ID), log $LOG"; note "host $ID, log $LOG"
 if [ -t 1 ] && [ "${NX_LOG_TTY:-0}" = 1 ]; then HOME="$DATA/home" "$HOST" "$PACK" & else HOME="$DATA/home" "$HOST" "$PACK" > "$LOG" 2>&1 & fi
 child=$!
@@ -471,6 +483,7 @@ wait $child; rc=$?
 while kill -0 $child 2>/dev/null; do wait $child; rc=$?; done   # (a signal ended the first wait: the host is still closing)
 [ -n "$guard" ] && kill $guard 2>/dev/null
 [ $gov = 1 ] && sudo -n "$GOV" off 2>/dev/null
+[ $gpm = 1 ] && sudo -n "$GPM" off 2>/dev/null
 note "host ended: exit code $rc"
 if [ -f "$DATA/.memguard" ]; then
   a=$(cat "$DATA/.memguard"); note "memory guard stopped $ID: $a MiB available (NX_MEM_GUARD_MB $MG); trace $MEM"

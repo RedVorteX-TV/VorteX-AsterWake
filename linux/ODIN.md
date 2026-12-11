@@ -76,7 +76,7 @@ two 960x540 passes of about 515 draws at 5.7 ms each and two of about 280 at 4.6
 options (`DM_VK_PROFILE_EDITS`, `DM_VK_MESH_PAYLOAD_DIRECT`, `DM_VK_RAWLOAD`) 31.0, and their first start rebuilds the pipelines
 (410 s). `TU_DEBUG=sysmem` 29.3, `TU_DEBUG=gmem` 26.2. The profile now recommends Skip occlusion counts on this GPU (`game.tsv`).
 
-Open, less often (the whole story, in Spanish: [pantalla-blanca-oot.md](pantalla-blanca-oot.md)): in some runs the 3D scene goes white outdoors a few seconds after the load and stays white (the HUD right, the
+Resolved 2026-12-11 (cause: the kernel's msm driver swaps GPU buffers out under memory pressure and the GPU keeps reading the old pages after swap-in, so CPU and GPU see different memory, e.g. the exposure texture stuck at its reset value; `echo N > /sys/module/msm/parameters/enable_eviction` as root gave 0 white runs of 10 against 6 of 9; the AppImage does it only while a game runs once its helper is installed: launcher button “Fix the white screen”, see README.md; the whole story, in Spanish: [pantalla-blanca-oot.md](pantalla-blanca-oot.md)). Before: in some runs the 3D scene goes white outdoors a few seconds after the load and stays white (the HUD right, the
 scene faint under it: over-exposed). Kokiri Forest standing still, shot at 100 s (`~/asterwake-test/idle.sh`), 2026-12-10:
 - Before `DM_VK_IMG_GPU_PSI` defaulted to 0 on Linux: white in about 13 of 22 runs. With it: white in 8 of 29. Forcing the old
   behaviour (`DM_VK_IMG_GPU_PSI=1`) gives white in 3 of 3. Then about 20 GPU-written targets are evicted at the load (240x135, 480x270,

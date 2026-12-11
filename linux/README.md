@@ -274,6 +274,24 @@ before the launcher runs, with nothing on screen. The launcher writes each start
 `~/.local/share/asterwake/launcher.log`; a host that cannot open a window logs the display environment and ends
 (`NX_NO_WINDOW_OK=1` runs on without a picture).
 
+## White 3D scene: the GPU memory helper
+
+On devices with the `msm` GPU driver (Snapdragon: Odin 3 and others), the kernel can swap GPU buffers out under
+memory pressure (`/sys/module/msm/parameters/enable_eviction`, on by default). After a swap-in the GPU kept reading the
+old pages while the CPU wrote the new ones, so the two no longer saw the same shared memory. In Ocarina of Time the
+exposure the CPU updates every frame stayed at its reset value on the GPU, and the whole 3D scene stayed white for the
+rest of the run (white in 6 of 9 runs on an Odin 3 with ArmadaOS, kernel 7.2.6; 0 of 10 with eviction off;
+[pantalla-blanca-oot.md](pantalla-blanca-oot.md)).
+
+The fix is installed once: the launcher's **Fix the white screen** button (shown while it is missing; it asks for the
+administrator password through `pkexec`, so use Desktop Mode if no password window shows in Game Mode), or
+`sudo sh install-gpumem-helper.sh $USER` from the AppImage's `usr/share/asterwake/` (or `linux/tools/`). It installs
+`/etc/asterwake/asterwake-gpumem` (`/usr/local` is read-only on image-based systems) and a sudoers rule for its `on` and
+`off` only. While an Asterwake game runs the launcher turns eviction off; the value comes back when the game ends, and a
+root watcher puts it back if Steam kills the launcher. Other games keep the system's setting. It is on by default on an Adreno 830 (the
+Odin 3, where it was measured; the launcher offers the install at its first start there) and off elsewhere:
+`NX_GPU_SWAP=0` in `settings.env` (Settings › White-screen fix) turns it on, `NX_GPU_SWAP=1` turns it off. Remove: `sudo sh install-gpumem-helper.sh --remove`.
+
 ## CPU governor helper
 
 With the `ondemand` governor a core's clock rises only past 95 % load. The host's replay thread waits for the rest of

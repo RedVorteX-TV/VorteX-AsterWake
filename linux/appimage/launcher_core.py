@@ -208,7 +208,7 @@ GAME_ENV_HEADER = """# Asterwake settings for one game (the title ID in this fil
 STEAM_SUFFIX = steam_shortcut.SUFFIX if steam_shortcut else ' (Asterwake)'
 
 GPUMEM = '/etc/asterwake/asterwake-gpumem'
-def gpumem_needed():   # the msm GPU driver can swap GPU buffers out and the white-screen fix's helper is not installed (linux/tools/asterwake-gpumem)
+def gpumem_needed():   # the msm GPU driver can swap GPU buffers out and the white-screen fix's helper is not installed (linux/appimage/asterwake-gpumem)
     return os.path.exists('/sys/module/msm/parameters/enable_eviction') and not os.access(GPUMEM, os.X_OK)
 def adreno830():   # the GPU the white-screen fix is on by default for (AppRun reads the same device-tree compatible)
     return any('qcom,adreno-4405' in open(f, 'rb').read().decode('latin-1') for f in glob.glob('/sys/firmware/devicetree/base/soc*/gpu*/compatible'))

@@ -410,7 +410,7 @@ class App(Adw.Application):
         self.tell((f'{what} is in Steam now: in Game Mode, Library, Non-Steam.' if r.returncode == 0 else f'{what} was not added to Steam.') + (f'\n\n{out}' if out else ''))
         self.refresh()
 
-    # ---- the white-screen fix (linux/tools/install-gpumem-helper.sh through pkexec, once): while a game runs the msm GPU driver keeps GPU buffers out of swap
+    # ---- the white-screen fix (linux/appimage/install-gpumem-helper.sh through pkexec, once): while a game runs the msm GPU driver keeps GPU buffers out of swap
     def fix_white(self):
         def go():
             inst = os.path.join(APPDIR, 'usr/share/asterwake/install-gpumem-helper.sh')

@@ -8,7 +8,7 @@ A fork of <a href="https://github.com/Link-248/asterwake">Link-248/asterwake</a>
 
 <p align="center"><b><a href="https://github.com/RedVorteX-TV/vortex-asterwake/releases/tag/Asterwake-armada-1.0.0">Download VorteX Asterwake 1.0.0 (AppImage)</a></b> ·
 <a href="#install">Install</a> · <a href="#what-this-fork-adds">What this fork adds</a> · <a href="linux/ODIN.md">Build on the Odin</a> ·
-<a href="https://github.com/RedVorteX-TV/vortex-asterwake/releases">All releases</a></p>
+<a href="https://github.com/RedVorteX-TV/vortex-asterwake/releases">All releases</a> · <a href="README.es.md">Español</a></p>
 
 > [!NOTE]
 > Unofficial and experimental. Not affiliated with Nintendo, and not an official Asterwake build: report problems with

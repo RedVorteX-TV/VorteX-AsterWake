@@ -44,6 +44,11 @@ Open it from the desktop or from its Steam shortcut `Asterwake` (`launcher_gtk.p
   5,596 pipelines, several minutes, once; later starts 1.6 s).
 - **Add to Steam**, for Game Mode (`--steam --close-steam` from a terminal).
 - **Update Asterwake...**, above.
+- **GPU always at full speed** (Settings › Memory and device, `NX_GPU_MAX=1`; off by default): while the game runs the GPU
+  stays at its top clock (1100 MHz on the Odin 3) through `armada-powerd`'s manual GPU clock (`org.armada.Power`, SteamOS
+  Manager's `GpuPerformanceLevel1`; no root). Its `simple_ondemand` governor had dropped the GPU from 1100 to 160-342 MHz
+  thousands of times (devfreq `trans_stat`), so the next heavy frame came late. The power profile is not touched. What was set
+  before goes back when the game ends, also when Steam kills the whole process group (a watcher in its own session, 2-3 s).
 
 Differences from `build-appimage.sh`: the image carries `spirv-val` (ArmadaOS has none) and puts it on `PATH` only where the
 system has none; SDL3 is the system's (`/usr/lib64/libSDL3.so.0` copied as the fallback).

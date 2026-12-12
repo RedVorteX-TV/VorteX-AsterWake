@@ -102,6 +102,10 @@ write_settings() { mkdir -p "$CONF"
 #NX_SHLIB_LOCAL=0
 #   The shader library is read from the pack where it is. Default: a pack on a microSD card or USB drive has its library
 #   copied once to internal storage (about 700 MB for Ocarina of Time): read from a card it caused hitches as new areas came into view.
+#NX_GPU_MAX=1
+#   GPU always at its top clock while a game runs (fewer sudden fps drops: the clock no longer falls to 160-342 MHz between
+#   heavy frames). Uses the power daemon's manual GPU clock (org.armada.Power, the one of Steam's GPU clock slider) and puts
+#   back what was set when the game ends. More battery and heat. 1 = on, a number = that clock in MHz, 0 = off. Default: off.
 #NX_GPU_SWAP=1
 #   White-screen fix: 0 = the GPU's memory stays out of swap while a game runs, 1 = leave the system's own.
 #   Default: 0 on an Adreno 830 (Odin 3), 1 elsewhere. Needs the GPU memory helper (installed once; see the README).
@@ -479,9 +483,35 @@ if [ -e /sys/module/msm/parameters/enable_eviction ] && [ "${NX_GPU_SWAP:-$gsw}"
   if [ -x "$GPM" ] && sudo -n "$GPM" on 2>/dev/null; then gpm=1; note "GPU buffers kept out of swap while the game runs (white-screen fix)"
   else note "white-screen fix not installed: the msm GPU driver may swap GPU buffers out and leave the 3D scene white (launcher: Fix the white screen)"; fi
 fi
+# While the game runs, the GPU at its top clock (NX_GPU_MAX=1, or a clock in MHz) through the power daemon's manual GPU clock (SteamOS Manager's
+# GpuPerformanceLevel1, served by armada-powerd on ArmadaOS; no root): simple_ondemand dropped the Odin 3's GPU from 1100 to 160-342 MHz thousands of
+# times, and the next heavy frame came late. What was set before is put back at the end, also by a detached watcher when the game is killed with its group
+gmx=0; PWB="busctl --system"; PWS="org.armada.Power /org/armada/Power org.armada.Power1"
+case "${NX_GPU_MAX:-0}" in 0|off|no|'') ;; *)
+  if command -v busctl >/dev/null && glv0=$($PWB get-property $PWS GpuPerformanceLevel 2>/dev/null); then
+    glv0=$(echo "$glv0" | awk '{gsub(/"/,"",$2); print $2}'); gck0=$($PWB get-property $PWS ManualGpuClock 2>/dev/null | awk '{print $2}')
+    gtop=$($PWB get-property $PWS ManualGpuClockMax 2>/dev/null | awk '{print $2}')
+    gck=$gtop; case "$NX_GPU_MAX" in [0-9][0-9]*) [ "$NX_GPU_MAX" -gt 1 ] && gck=$NX_GPU_MAX;; esac
+    if [ -n "$gck" ] && $PWB set-property $PWS ManualGpuClock u "$gck" 2>/dev/null && $PWB set-property $PWS GpuPerformanceLevel s manual 2>/dev/null; then
+      gmx=1; note "GPU clock: manual $gck MHz while the game runs (was $glv0${gck0:+, manual clock $gck0}; NX_GPU_MAX)"
+    else note "GPU clock: the power daemon refused the manual clock (NX_GPU_MAX ignored)"; fi
+  else note "GPU clock: no power daemon with a manual GPU clock (org.armada.Power): NX_GPU_MAX ignored"; fi;;
+esac
+gpu_back() { [ $gmx = 1 ] || return 0; gmx=0
+  [ -n "$gck0" ] && $PWB set-property $PWS ManualGpuClock u "$gck0" 2>/dev/null
+  $PWB set-property $PWS GpuPerformanceLevel s "${glv0:-auto}" 2>/dev/null; note "GPU clock: back to ${glv0:-auto}"; }
 echo "Asterwake: $NAME ($ID), log $LOG"; note "host $ID, log $LOG"
 if [ -t 1 ] && [ "${NX_LOG_TTY:-0}" = 1 ]; then HOME="$DATA/home" "$HOST" "$PACK" & else HOME="$DATA/home" "$HOST" "$PACK" > "$LOG" 2>&1 & fi
 child=$!
+# (the watcher: out of the game's process group, so Steam's "Exit game" does not take it; it also puts the manual clock back once if
+# something set the level to auto in the game's first 20 s, as a per-game performance profile applied at launch may)
+if [ $gmx = 1 ]; then
+  setsid sh -c 'B="busctl --system"; S="org.armada.Power /org/armada/Power org.armada.Power1"; t=0
+    while kill -0 '$child' 2>/dev/null; do
+      if [ $t -lt 20 ] && $B get-property $S GpuPerformanceLevel 2>/dev/null | grep -q auto; then $B set-property $S GpuPerformanceLevel s manual 2>/dev/null; fi
+      sleep 1; t=$((t+1)); done
+    sleep 1; '"${gck0:+\$B set-property \$S ManualGpuClock u $gck0 2>/dev/null; }"'$B set-property $S GpuPerformanceLevel s '"${glv0:-auto}"' 2>/dev/null' </dev/null >/dev/null 2>&1 &
+fi
 # Memory trace and guard. With no swap, Ocarina of Time's 3D world needed more memory than the Odin 2 had (2026-11-16): the device thrashed with no frame
 # for minutes (once frozen until switched off, once ended by the kernel's OOM killer after 2.5 min). Mario Kart World races normally with MemAvailable
 # at ~100 MiB (its file-backed texture pools page through flash) but keeps drawing, so the guard needs both: MemAvailable below NX_MEM_GUARD_MB
@@ -523,6 +553,7 @@ while kill -0 $child 2>/dev/null; do wait $child; rc=$?; done   # (a signal ende
 [ -n "$guard" ] && kill $guard 2>/dev/null
 [ $gov = 1 ] && sudo -n "$GOV" off 2>/dev/null
 [ $gpm = 1 ] && sudo -n "$GPM" off 2>/dev/null
+gpu_back
 note "host ended: exit code $rc"
 if [ -f "$DATA/.memguard" ]; then
   a=$(cat "$DATA/.memguard"); note "memory guard stopped $ID: $a MiB available (NX_MEM_GUARD_MB $MG); trace $MEM"

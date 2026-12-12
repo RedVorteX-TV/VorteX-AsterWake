@@ -61,6 +61,8 @@ DEVICE = [
      [(None, 'Default (schedutil)'), ('schedutil', 'Balanced (schedutil)'), ('performance', 'Always fastest'), ('0', "The system's own")], None),
     ('NX_GPU_SWAP', 'White-screen fix', "Keeps the GPU's memory out of swap while a game runs (Ocarina of Time's white 3D scene). Needs the GPU memory helper: Fix the white screen.",
      [(None, 'Default (on for Adreno 830)'), ('0', 'On'), ('1', 'Off')], None),
+    ('NX_GPU_MAX', 'GPU always at full speed', 'The GPU stays at its top clock while the game runs: fewer sudden fps drops, more battery and heat. Put back when the game ends.',
+     [(None, 'Off'), ('1', 'On (top clock)')], None),
     ('NX_FRAMEGEN', 'Frame generation', "Made-up frames between the game's (Lossless Scaling's Lossless.dll).", [(None, 'Off'), ('1', 'On')], None),
     ('NX_FRAMEGEN_MULT', 'Frames per game frame', '', [(None, '2x'), ('3', '3x'), ('4', '4x')], None),
 ]

@@ -31,6 +31,8 @@ CSS = b"""
 .aw-big button, button.aw-big { min-height: 44px; min-width: 150px; font-size: 1.05em; }
 window.aw-gamemode { font-size: 1.15em; }
 row:focus-visible, button:focus-visible { outline: 3px solid @accent_color; outline-offset: -3px; }
+/* the controller's own mark: in Game Mode gamescope gives the window no keyboard focus, so GTK draws no focus ring at all (the focus moved unseen) */
+row.aw-pad, button.aw-pad { outline: 3px solid @accent_color; outline-offset: -3px; background-color: alpha(@accent_color, 0.22); }
 """
 
 # ---- choices of the settings page: (key, label, help, [(value or None for no line, text)], shown when (pack, game.tsv) → bool)
@@ -118,7 +120,7 @@ class Pad:
             elif t == self.EV_REMOVED and which in self.pads: self.sdl.SDL_CloseGamepad(self.pads.pop(which))
             elif t == self.EV_DOWN:
                 b = raw[20]; self.held[b] = now + 0.42
-                if self.logged < 12: self.logged += 1; llog(f'controller: button {b} on pad {which}')
+                if self.logged < 40: self.logged += 1; llog(f'controller: button {b} on pad {which}')
                 self.on(b)
             elif t == self.EV_UP: self.held.pop(raw[20], None)
             elif t == self.EV_AXIS and raw[20] in (0, 1):   # the left stick as a d-pad
@@ -170,6 +172,7 @@ class App(Adw.Application):
         self.nav = Adw.NavigationView(); self.win.set_content(self.nav)
         self.nav.add(self.home_page())
         self.win.present()
+        self.marked = None; self.win.connect('notify::focus-widget', lambda *_: self.mark_focus())
         self.pad = Pad(self.on_pad)
         GLib.idle_add(self.focus_first)
         # On an Adreno 830 the white-screen fix is on by default: offered at the first start while its helper is missing (once; the button stays)
@@ -258,7 +261,18 @@ class App(Adw.Application):
         return False
 
     # ---- the controller
+    def mark_focus(self):   # the focused button or row carries aw-pad (drawn whether or not the window has the keyboard focus)
+        w = self.win.get_focus()
+        while w and not isinstance(w, (Gtk.ListBoxRow, Gtk.Button)): w = w.get_parent()
+        if w is self.marked: return
+        if self.marked: self.marked.remove_css_class('aw-pad')
+        self.marked = w
+        if w: w.add_css_class('aw-pad')
+
     def on_pad(self, b):
+        self.win.set_focus_visible(True)
+        if self.pad.logged < 40:
+            f = self.win.get_focus(); llog(f'controller: on_pad {b}: active={self.win.is_active()} focus={type(f).__name__ if f else None}')
         if not self.win.is_active() and not GAME_MODE and not os.environ.get('NX_LAUNCHER_KEYS'): return   # (desktop: only the window in front; scripted tests always)
         if os.environ.get('NX_LAUNCHER_KEYS'):   # (tests: what has the focus)
             f0 = self.win.get_focus(); t = f0

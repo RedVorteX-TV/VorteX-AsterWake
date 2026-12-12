@@ -416,7 +416,13 @@ if [ "${NX_FRAMEGEN:-0}" = 1 ]; then
   else note "frame generation asked for, but no Lossless.dll found (NX_FRAMEGEN_DLL)"; fi
 fi
 # Game settings › Fast FP16 shader math (GameActivity.java): the drivers' half-precision switch
-if [ "${NX_FP16:-0}" = 1 ]; then setdef TU_DEBUG fp16; setdef FD_MESA_DEBUG fp16; fi
+# Turnip's LRZ fast clear on the Adreno 830 (Mesa 26.3.1, 2026-12-12): Ocarina of Time's Castle Town floor drew a stepped chessboard of light and shadow (the
+# sun's 4096x4096 static shadow map, drawn once per area, came out with whole LRZ blocks missing). TU_DEBUG=nolrzfc (or nolrz) draws it right at the same frame rate.
+# NX_LRZ_FC=1 leaves the driver's default (a Mesa that fixed it)
+tud=
+grep -qs 'qcom,adreno-4405' /sys/firmware/devicetree/base/soc*/gpu*/compatible && [ "${NX_LRZ_FC:-0}" != 1 ] && tud=nolrzfc
+if [ "${NX_FP16:-0}" = 1 ]; then tud="${tud:+$tud,}fp16"; setdef FD_MESA_DEBUG fp16; fi
+[ -n "$tud" ] && export TU_DEBUG="${TU_DEBUG:+$TU_DEBUG,}$tud"
 if [ "${NX_OVERLAY:-0}" = 1 ]; then export MANGOHUD=1; setdef MANGOHUD_CONFIG "${NX_OVERLAY_CONFIG:-fps,frametime,cpu_temp,gpu_temp,ram,position=top-right}"; fi
 [ -d "$APPDIR/usr/share/asterwake/fonts" ] && setdef DM_FONT_DIR "$APPDIR/usr/share/asterwake/fonts"   # the shared-font stand-ins (Noto Sans, button icons)
 if [ "${NX_GAMESCOPE_WSI:-0}" != 1 ]; then unset ENABLE_GAMESCOPE_WSI; export DISABLE_GAMESCOPE_WSI=1; fi

@@ -100,6 +100,11 @@ def lib_header(path):
     s = lambda a, n: h[a:a + n].rstrip(b'\0').decode('ascii', 'replace')
     return {'vk_chain': s(24, 16), 'game': s(40, 16), 'abi': s(116, 12)}
 
+def same_abi(i, e):
+    """The pack's library has this host's ABI (the replay plays it whatever its version)"""
+    h = lib_header(os.path.join(e['pack'], e['shaders'])) if e.get('pack') and e.get('shaders') else None
+    return bool(h and SRC.get('abi') and h['abi'] == SRC['abi'] and h['game'].upper() == i)
+
 def kept_library(i, e, chain):
     """The pack's library is of another version that this AppImage plays as it is: its header's VK chain and this AppImage's are a known transition, and its ABI is this
     host's (vka_shader.c lib_load then plays it: "playing version <V>, the same ABI"). The pack is left untouched, so an older AppImage still plays it too"""
@@ -306,7 +311,10 @@ def state(i, e, chain=None):
     if i not in hosts(): return 'nohost', 'This Asterwake cannot run this game yet'
     if not e.get('nup'): return 'nonup', 'Game file not found'
     if not e.get('pack'): return 'prepare', 'Needs preparing (once)'
-    if chain and e.get('chain') and e['chain'] != chain and not kept_library(i, e, chain): return 'again', 'Needs preparing again: Asterwake was updated'
+    if chain and e.get('chain') and e['chain'] != chain and not kept_library(i, e, chain):
+        # a library of another version with this host's ABI plays as it is (vka_shader.c lib_load: "playing version <V>, the same ABI"): Play stays, Prepare again is offered
+        if same_abi(i, e): return 'run', 'Ready to play (Prepare again brings the newest shader fixes)'
+        return 'again', 'Needs preparing again: Asterwake was updated'
     return 'run', 'Ready to play'
 
 def data_dir(i): return os.path.join(os.environ.get('XDG_DATA_HOME', os.path.join(HOME, '.local/share')), 'asterwake', i)

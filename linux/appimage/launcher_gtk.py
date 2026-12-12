@@ -449,6 +449,7 @@ class App(Adw.Application):
     def play(self, pack):
         if subprocess.run(['pgrep', '-f', '[u]sr/bin/nxhost_'], stdout=subprocess.DEVNULL).returncode == 0:
             self.tell('A game is already running.'); return
+        first_settings(pack, getattr(self, 'dev', None))
         self.after = [SELF, pack]; self.quit()
 
     def choose_nup(self, i):
@@ -568,6 +569,7 @@ class App(Adw.Application):
         if os.path.isdir(self.out): os.rename(self.out, self.out + '.old')
         os.rename(self.out + '.new', self.out); shutil.rmtree(self.out + '.old', ignore_errors=True)
         subprocess.run([SELF, '--install'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        first_settings(self.out, getattr(self, 'dev', None))
         name = tsv(os.path.join(self.out, 'pack.tsv')).get('name', self.busy); i = self.busy
         self.busy = None; self.proc = None; self.refresh(); print(f'prepared: {name}', flush=True)
         if steam_shortcut and name + STEAM_SUFFIX not in in_steam(): self.ask(f'{name} is ready to play.\n\nAdd it to Steam too, to play it from Game Mode?', 'Add to Steam', lambda: self.add_steam(i, name), 'Not now')

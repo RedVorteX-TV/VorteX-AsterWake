@@ -1,6 +1,7 @@
 #!/bin/sh
 # Builds the Asterwake AppImage natively ON the aarch64 handheld (AYN Odin 3, ArmadaOS), with no Docker:
-#   linux/appimage/odin-build-appimage.sh [title ID ...]      default: Ocarina of Time (0400486024DEC000)
+#   linux/appimage/odin-build-appimage.sh [title ID ...]      default: every game upstream supports (android/app/gradle.properties nxGames:
+#                                                              the Switch 2 profiles whose readiness.tsv has a status row, the APK's list)
 # The same AppDir as build-appimage.sh (read it), with these differences:
 #  - the hosts are built here, natively (clang, no toolchain file), against the system's SDL3 (-DNX_SYSROOT=/usr);
 #  - the fallback SDL3 is the build system's libSDL3.so.0 (used only where the target has none);
@@ -31,7 +32,9 @@ if [ ! -f /run/.containerenv ] && [ -z "$NX_IN_TOOLBOX" ]; then
 fi
 
 HERE="$ROOT/linux/appimage"; OUT="$ROOT/linux/build/appimage"; APPDIR="$OUT/AppDir"; TOOLS="$OUT/tools"
-IDS="$*"; [ -n "$IDS" ] || IDS=0400486024DEC000
+IDS="$*"; [ -n "$IDS" ] || IDS=$(sed -n 's/^nxGames=//p' "$ROOT/android/app/gradle.properties" | tr ',' ' ')
+[ -n "$IDS" ] || IDS=0400486024DEC000
+echo "== games: $IDS"
 VER=$(git -C "$ROOT" describe --tags --always 2>/dev/null | sed 's/^v//'); VER=${VER:-dev}
 
 for id in $IDS; do

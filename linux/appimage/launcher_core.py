@@ -335,6 +335,18 @@ def recommended(pack, dev=None):
             elif k.startswith('option.') and k[7:] in opts: out[k[7:]] = opts[k[7:]]['value'] if v == 'on' else None
     return out
 
+def first_settings(pack, dev=None):
+    """A game with no settings file of its own gets one with the recommended settings for this device (the Odin 3's measured options: game.tsv
+    recommend rows), once: before its first start or after its first Prepare. A file the player already has is never touched. The game's ID, or None"""
+    i = tsv(os.path.join(pack, 'pack.tsv')).get('title_id', '').upper() if pack else ''
+    path = os.path.join(CONF, i + '.env')
+    if not i or os.path.exists(path): return None
+    r = recommended(pack, dev)
+    if not any(v is not None for v in r.values()): return None
+    try: env_write(path, r, GAME_ENV_HEADER)
+    except OSError: return None
+    return i
+
 def state(i, e, chain=None):
     """What a game needs next: ('run' | 'nohost' | 'nonup' | 'prepare' | 'again', text)"""
     chain = SRC.get('chain') if chain is None else chain

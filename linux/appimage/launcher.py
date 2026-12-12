@@ -181,6 +181,7 @@ class Window(QWidget):
 
     # ---- actions
     def play(self, pack):
+        first_settings(pack)
         subprocess.Popen([SELF, pack], start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         QTimer.singleShot(400, QApplication.quit)
 

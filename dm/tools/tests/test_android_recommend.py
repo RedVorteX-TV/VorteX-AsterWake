@@ -112,7 +112,7 @@ class Rows(unittest.TestCase):
         for g in game.all_games(): recommend.column(g)   # raises on a bad row
 
     def test_fire_emblem(self):
-        self.assertEqual(recommend.column(game.load(FE)), 'driver.id=8,driver.version&0xffc00000=0x80000000,driver.version&0x3ff000<0x320000|driver=18;any|upscaler=fsr3')
+        self.assertEqual(recommend.column(game.load(FE)), 'driver.id=8,driver.version&0xffc00000=0x80000000,driver.version&0x3ff000<0x320000|driver=18;any|upscaler=fsr3;gpu.vendor=0x5143,gpu.device=0x44050000,driver.id=18|' + ' '.join(f'option.{k}=on' for k in ('DM_VK_OCCLUSION', 'DM_VK_MESH_PAYLOAD_DIRECT', 'DM_QOS_MAP', 'DM_VK_IMG_PARK', 'DM_VK_REPLAY_HOT', 'DM_VK_PUSH_DELTA', 'DM_VK_FIRST_EDGES_AFTER_UPLOAD', 'DM_VK_UNPLACE_ASYNC', 'DM_VK_MESH_EMU_SOA', 'DM_VK_MESH_EMU_SEARCH')))   # (+ the Odin 3 row, 2026-12-12)
 
     def test_refusals(self):
         g = game.load('0400486024DEC000')   # Ocarina of Time: presets, options, vegetation, skip_layers, a frame step

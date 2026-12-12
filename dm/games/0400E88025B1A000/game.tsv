@@ -50,3 +50,18 @@ sys_resource	0x1000000
 # every shader is a member of /data.zip
 shader_groups	/data.zip=shader
 shader_note	Star Fox shaders
+# ---- AYN Odin 3 (Adreno 830, Turnip, the aarch64 Linux host): the options Ocarina of Time measured there that are not its own (2026-12-12) ----
+# Host switches with the same picture there (dm/games/0400486024DEC000/README.md, "Asterwake on Adreno 830"); each is a Game settings option, recommended
+# on that GPU together with this game's own Adreno 740 recommendation. Not measured in this game yet: turn one off in Game settings if it shows a problem.
+option	DM_VK_OCCLUSION	Skip occlusion counts	Every hidden-object test reads as visible, so Turnip no longer idles the GPU after each one (Ocarina of Time on the Odin 3: 29 -> 44 fps outdoors)	restart	value=0
+option	DM_VK_MESH_PAYLOAD_DIRECT	Direct mesh payload reads	Mesh shader reads the translator can resolve go straight to the payload	restart
+option	DM_QOS_MAP	Favor game threads	The game's main threads run ahead of its loading threads: shorter worst frames on area loads	restart
+option	DM_VK_IMG_PARK	Reuse freed textures	An image let go waits 30 frames for the same texture again instead of a new one being made	restart value=30
+option	DM_VK_REPLAY_HOT	Faster graphics recording	Uses faster fence lookups and descriptor tracking to record graphics commands.	restart
+option	DM_VK_PUSH_DELTA	Partial descriptor updates	Writes only changed graphics descriptors when the pipeline layout stays the same.	live
+option	DM_VK_FIRST_EDGES_AFTER_UPLOAD	Defer texture edge checks	Checks the edges of newly uploaded compressed textures after their first copy (area loads: no edge hashing in one frame).	restart
+option	DM_VK_UNPLACE_ASYNC	Release memory pools in background	Returns freed graphics memory on a worker to reduce hitches (Turnip)	restart
+option	DM_VK_MESH_EMU_SOA	Mesh vertices in rows	Mesh draws through compute store each vertex word of a workgroup's 32 vertices side by side. Same picture	live
+option	DM_VK_MESH_EMU_SEARCH	Short mesh task search	Each mesh workgroup through compute finds its task in only the search steps it needs. Same picture	live
+# Odin 3 recommendation: the measurements are in dm/games/0400486024DEC000/README.md, "Asterwake on Adreno 830 (AYN Odin 3, aarch64 Linux)"
+recommend	gpu.vendor=0x5143,gpu.device=0x44050000,driver.id=18	option.DM_VK_OCCLUSION=on	option.DM_VK_MESH_PAYLOAD_DIRECT=on	option.DM_QOS_MAP=on	option.DM_VK_IMG_PARK=on	option.DM_VK_REPLAY_HOT=on	option.DM_VK_PUSH_DELTA=on	option.DM_VK_FIRST_EDGES_AFTER_UPLOAD=on	option.DM_VK_UNPLACE_ASYNC=on	option.DM_VK_MESH_EMU_SOA=on	option.DM_VK_MESH_EMU_SEARCH=on

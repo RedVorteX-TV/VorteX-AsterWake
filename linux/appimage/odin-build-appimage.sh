@@ -38,7 +38,7 @@ for id in $IDS; do
   echo "== host $id"
   B="$ROOT/linux/build/$id"
   [ -f "$B/build.ninja" ] || CC=clang CXX=clang++ cmake -S "$ROOT/linux/host" -B "$B" -G Ninja -DCMAKE_ASM_COMPILER=clang -DGAME="$id" -DNX_SYSROOT=/usr >/dev/null
-  ninja -C "$B" | tail -1
+  ninja -C "$B" > "$B/ninja.log" 2>&1 || { grep -E "error|FAILED" "$B/ninja.log" | head -30; echo "[RED] the host did not build (all of it: $B/ninja.log)"; exit 1; }; tail -1 "$B/ninja.log"
 done
 
 rm -rf "$APPDIR"; mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/lib/sdl3" "$APPDIR/usr/lib/spirv-tools/bin" "$TOOLS"
@@ -76,6 +76,11 @@ packer_diff() {
     esac
   done
 }
+# (upstream's main first, then its release branches: a fork that merged a release branch before main has it downloads that branch's public commit)
+for ref in upstream/main $(git -C "$ROOT" for-each-ref --sort=-committerdate --format='%(refname:short)' 'refs/remotes/upstream/release/*'); do
+  B=$(git -C "$ROOT" merge-base HEAD "$ref" 2>/dev/null) || continue
+  BASE=$B; [ -z "$(packer_diff)" ] && break
+done
 if [ -n "$BASE" ] && [ -z "$(packer_diff)" ]; then
   SC=$BASE; SU=$UPSTREAM_URL
 else

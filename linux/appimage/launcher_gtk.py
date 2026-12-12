@@ -457,10 +457,9 @@ class App(Adw.Application):
         def done(d, r):
             try: f = d.open_finish(r).get_path()
             except GLib.Error: return
-            m = ID_RE.search(os.path.basename(f))
             if i is None:
-                if not m: self.tell('Its name has no [title ID] (16 hexadecimal digits in square brackets).'); return
-                n = m.group(1).upper()
+                n = nup_title_id(f)
+                if not n: self.tell('Cannot read its title ID: not a game file (.nup) with a base or an update.'); return
             else: n = i
             os.makedirs(CONF, exist_ok=True); open(os.path.join(CONF, n + '.nup'), 'w').write(f + '\n'); self.refresh()
             if i is None and n in hosts(): self.ask('Prepare it now? (15-40 minutes)', 'Prepare', lambda: self.prepare(f))
@@ -512,7 +511,8 @@ class App(Adw.Application):
 
     # ---- preparing (launcher.py's steps: the pack tools once, then linux-pack.sh into <pack>.new, renamed when it is whole)
     def prepare(self, nup):
-        i = ID_RE.search(os.path.basename(nup)).group(1).upper()
+        i = nup_title_id(nup)
+        if not i: self.tell('Cannot read the title ID of this game file.'); return
         if subprocess.run(['pgrep', '-f', '[u]sr/bin/nxhost_'], stdout=subprocess.DEVNULL).returncode == 0: self.tell('A game is running. Close it first: preparing needs the memory.'); return
         for tool in ('spirv-val', 'curl'):
             if not shutil.which(tool): self.tell(f'{tool} is missing (spirv-val: the spirv-tools package).'); return

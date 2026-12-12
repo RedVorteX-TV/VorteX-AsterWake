@@ -191,9 +191,9 @@ class Window(QWidget):
     def add_nup(self):
         f, _ = QFileDialog.getOpenFileName(self, 'A game file to prepare', GAMES, 'Game file (*.nup)')
         if not f: return
-        m = ID_RE.search(os.path.basename(f))
-        if not m: QMessageBox.warning(self, 'Asterwake', 'Its name has no [title ID] (16 hexadecimal digits in square brackets).'); return
-        i = m.group(1).upper(); os.makedirs(CONF, exist_ok=True); open(os.path.join(CONF, i + '.nup'), 'w').write(f + '\n')
+        i = nup_title_id(f)
+        if not i: QMessageBox.warning(self, 'Asterwake', 'Cannot read its title ID: not a game file (.nup) with a base or an update.'); return
+        os.makedirs(CONF, exist_ok=True); open(os.path.join(CONF, i + '.nup'), 'w').write(f + '\n')
         self.refresh()
         if i in hosts() and yes(self, 'Prepare it now? (15-40 minutes)'): self.prepare(f)
 
@@ -217,7 +217,8 @@ class Window(QWidget):
 
     # ---- preparing
     def prepare(self, nup):
-        i = ID_RE.search(os.path.basename(nup)).group(1).upper()
+        i = nup_title_id(nup)
+        if not i: QMessageBox.warning(self, 'Asterwake', 'Cannot read the title ID of this game file.'); return
         if subprocess.run(['pgrep', '-f', '[u]sr/bin/nxhost_'], stdout=subprocess.DEVNULL).returncode == 0:
             QMessageBox.warning(self, 'Asterwake', 'A game is running. Close it first: preparing needs the memory.'); return
         for tool in ('spirv-val', 'curl'):

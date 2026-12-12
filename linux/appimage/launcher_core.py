@@ -2,7 +2,7 @@
 # The game window's logic without a toolkit, shared by launcher.py (PyQt6) and launcher_gtk.py (GTK 4, libadwaita, controller): the games found (packs and
 # game files), their state, the settings files (<ID>.env and settings.env, AppRun's loadenv rules), the game profile's options and recommended rows,
 # and the commands that prepare a game.
-import os, re, glob, shutil, subprocess
+import os, re, glob, shutil, struct, subprocess
 try: import steam_shortcut
 except ImportError: steam_shortcut = None
 
@@ -14,6 +14,36 @@ GAMES = os.path.join(HOME, 'Games')
 PACKS = os.path.join(GAMES, 'Asterwake', 'packs')
 PE = os.path.join(os.environ.get('XDG_DATA_HOME', os.path.join(HOME, '.local/share')), 'asterwake', 'packer')
 ID_RE = re.compile(r'\[([0-9A-Fa-f]{16})\]')
+
+_tid_cache = {}
+def nup_title_id(path):
+    """The game's title ID (16 upper-case hex digits) or None: from a [title ID] in the file name, else from the NUP's own package table
+    (superblock "NUP\\x01", TOC offset at 0x08; TOC "TOC\\x01", package count at 4, packages of 0x40 bytes from 0x30: title ID at 0, kind at 0x18),
+    the base's or an update's title ID with its low 12 bits cleared (an update's is the application's + 0x800). Add-on-only files give None."""
+    m = ID_RE.search(os.path.basename(path))
+    if m: return m.group(1).upper()
+    try: st = os.stat(path); key = (path, st.st_size, st.st_mtime)
+    except OSError: return None
+    if key in _tid_cache: return _tid_cache[key]
+    tid = None
+    try:
+        with open(path, 'rb') as f:
+            sb = f.read(0x80)
+            if len(sb) == 0x80 and sb[:4] == b'NUP\x01':
+                f.seek(struct.unpack_from('<Q', sb, 8)[0]); t = f.read(0x30)
+                if len(t) == 0x30 and t[:4] == b'TOC\x01':
+                    n = min(struct.unpack_from('<I', t, 4)[0], 256); pk = f.read(0x40 * n)
+                    ids = [(pk[0x40 * k + 0x18], struct.unpack_from('<Q', pk, 0x40 * k)[0]) for k in range(len(pk) // 0x40)]
+                    ids = sorted((kind, v & ~0xfff) for kind, v in ids if kind in (0, 1))
+                    if ids: tid = '%016X' % ids[0][1]
+    except OSError: pass
+    _tid_cache[key] = tid
+    return tid
+
+def nup_name(path):
+    """A game's name from its file name: without the [title ID][version] tags and the extension"""
+    n = re.sub(r'\s*\[.*$', '', os.path.basename(path))
+    return re.sub(r'\.nup$', '', n, flags=re.I) or n
 
 def source():
     d = {}
@@ -69,10 +99,10 @@ def games():
         e = {'name': t.get('name', i), 'pack': d, 'chain': m.group(1) if m else None, 'shaders': t.get('shaders'), 'mtime': os.path.getmtime(os.path.join(d, 'pack.tsv'))}
         if i not in g or e['mtime'] > g[i].get('mtime', 0): g.setdefault(i, {}).update(e)
     for f in nup_files():
-        m = ID_RE.search(os.path.basename(f))
-        if not m: continue
-        i = m.group(1).upper(); e = g.setdefault(i, {})
-        e.setdefault('nup', f); e.setdefault('name', re.sub(r'\s*\[.*$', '', os.path.basename(f)))
+        i = nup_title_id(f)
+        if not i: continue
+        e = g.setdefault(i, {})
+        e.setdefault('nup', f); e.setdefault('name', nup_name(f))
     for i, e in g.items():
         try:
             f = open(os.path.join(CONF, i + '.nup')).read().strip()

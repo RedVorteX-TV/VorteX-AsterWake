@@ -243,6 +243,8 @@ class App(Adw.Application):
                 if name + STEAM_SUFFIX not in self.in_steam and steam_shortcut: row.append(self.button('Add to Steam', lambda *_: self.add_steam(i, name)))
                 row.append(self.button('Last log', lambda *_: self.open_log(i, name)))
                 row.append(self.button('Prepare again', lambda *_: self.prepare(e['nup']), 'flat'))
+        if self.busy != i and any(shader_paths(i, e)):
+            row.append(self.button('Delete shaders', lambda *_: self.open_shaders(i, name, e), 'flat'))
         if self.busy and self.busy != i:
             ch = row.get_first_child()
             while ch: ch.set_sensitive(False); ch = ch.get_next_sibling()
@@ -430,6 +432,41 @@ class App(Adw.Application):
             elif isinstance(w, Adw.SwitchRow): w.set_active(v is not None)
         self.tell('The recommended settings are on: ' + (', '.join(f'{k}={v}' for k, v in r.items() if v is not None) or 'the defaults'))
 
+    # ---- one game's shaders: the cache playing builds, or the whole prepared pack (its saves, settings and logs stay)
+    def open_shaders(self, i, name, e):
+        cache, pack = shader_paths(i, e)
+        page = Adw.PreferencesPage()
+        g = Adw.PreferencesGroup(title='Shaders', description=f'{name} ({i}). Your saves, settings and logs are kept.')
+        first = None
+        if cache:
+            b = Adw.ButtonRow(title=f'Delete the shader cache ({human(du(cache))})')
+            b.connect('activated', lambda *_: self.del_shaders(i, name, cache, 'the shader cache',
+                      'It is built again as you play: the next start and new areas take longer at first.'))
+            g.add(b); first = b
+            g.add(Adw.ActionRow(title='Shader cache', subtitle='Compiled pipelines and the internal copy of the shader library. Use it after a driver update or when the picture looks wrong.'))
+        if pack:
+            b = Adw.ButtonRow(title=f'Delete the prepared pack and its shaders ({human(du(pack))})')
+            b.add_css_class('destructive-action')
+            b.connect('activated', lambda *_: self.del_shaders(i, name, cache + pack, 'the prepared pack, its shader library and the shader cache',
+                      'To play again the game has to be prepared again (an hour or more).'))
+            g.add(b); first = first or b
+            g.add(Adw.ActionRow(title='Prepared pack', subtitle=tilde(pack[0])))
+        if not first: g.add(Adw.ActionRow(title='Nothing to delete'))
+        page.add(g)
+        title = f'{name}: shaders'
+        self.nav.push(Adw.NavigationPage(title=title, tag='shaders', child=self.toolbar(title, page)))
+        if first: GLib.idle_add(lambda: (first.grab_focus(), False)[1])
+
+    def del_shaders(self, i, name, paths, what, after):
+        if game_running(): self.tell('A game is running: close it first.'); return
+        def go():
+            if game_running(): self.tell('A game is running: close it first.'); return
+            bad = delete_paths(paths)
+            print(f'shaders: {i} deleted {what}' + (f' (failed: {bad})' if bad else ''), flush=True)
+            self.nav.pop(); self.refresh(); GLib.idle_add(self.focus_first)
+            self.tell(f'Could not delete:\n' + '\n'.join(tilde(p) for p in bad) if bad else f'Deleted {what} of {name}.')
+        self.ask(f'Delete {what} of {name}?\n\n{after}\nYour saves and settings are kept.', 'Delete', go)
+
     # ---- the last log
     def open_log(self, i, name):
         f = last_log(i)
@@ -595,6 +632,7 @@ def selftest():
     g = games(); print('games:', len(g)); dev = core.device(); print('device:', dev)
     for i, e in sorted(g.items()):
         st = core.state(i, e); line = f'{i} {e.get("name")}: {st[0]}'
+        c, pk = shader_paths(i, e); line += f' | shaders: cache {human(du(c))}, pack {human(du(pk))}'
         if e.get('pack'): line += f' | presets {res_presets(e["pack"])} | options {len(profile_options(e["pack"]))} | recommended {recommended(e["pack"], dev)}'
         print(line)
     return 0

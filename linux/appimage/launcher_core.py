@@ -103,6 +103,7 @@ def games():
         if not i: continue
         e = g.setdefault(i, {})
         e.setdefault('nup', f); e.setdefault('name', nup_name(f))
+    for i in leftover_ids(): g.setdefault(i, {}).setdefault('name', i)
     for i, e in g.items():
         try:
             f = open(os.path.join(CONF, i + '.nup')).read().strip()
@@ -360,6 +361,55 @@ def state(i, e, chain=None):
     return 'run', 'Ready to play'
 
 def data_dir(i): return os.path.join(os.environ.get('XDG_DATA_HOME', os.path.join(HOME, '.local/share')), 'asterwake', i)
+
+# ---- one game's shaders, deleted from the launcher (the saves, settings and logs stay)
+#   cache: what playing builds and builds again (the pipeline cache in <data>/temp, Mesa's cache in <data>/home/.cache, the library's internal copy in <data>/shlib)
+#   pack:  the prepared pack with its shader library, and the Prepare work folders beside it (only Prepare makes them again: an hour or more)
+def shader_paths(i, e):
+    d = data_dir(i)
+    cache = sorted(glob.glob(os.path.join(d, 'temp', 'vk_pipelines*'))) + [p for p in (os.path.join(d, 'home', '.cache', 'mesa_shader_cache'), os.path.join(d, 'shlib')) if os.path.lexists(p)]
+    pack = []
+    pk = (e or {}).get('pack')
+    if pk and os.path.isfile(os.path.join(pk, 'pack.tsv')):
+        pack = [p for p in (pk, pk + '-work', pk + '.new', pk + '.old') if os.path.lexists(p)]
+    return cache, pack
+
+def du(paths):
+    n = 0
+    for p in paths:
+        if os.path.islink(p) or not os.path.isdir(p):
+            try: n += os.lstat(p).st_size
+            except OSError: pass
+            continue
+        for dp, _dn, fn in os.walk(p):
+            for f in fn:
+                try: n += os.lstat(os.path.join(dp, f)).st_size
+                except OSError: pass
+    return n
+
+def human(n):
+    for u in ('bytes', 'KB', 'MB', 'GB'):
+        if n < 1024 or u == 'GB': return f'{n:.0f} {u}' if u in ('bytes', 'KB') else f'{n:.1f} {u}'
+        n /= 1024
+
+def game_running():
+    return subprocess.run(['pgrep', '-f', '[u]sr/bin/nxhost_'], stdout=subprocess.DEVNULL).returncode == 0
+
+def delete_paths(paths):
+    """→ the paths that could not be deleted"""
+    bad = []
+    for p in paths:
+        try:
+            if os.path.isdir(p) and not os.path.islink(p): shutil.rmtree(p)
+            else: os.remove(p)
+        except FileNotFoundError: pass
+        except OSError: bad.append(p)
+    return bad
+
+def leftover_ids():
+    """Title IDs with a data folder that still holds shaders (their pack and game file gone): the launcher lists them so they can be cleaned"""
+    root = os.path.dirname(data_dir('x'))
+    return [os.path.basename(d) for d in glob.glob(os.path.join(root, '[0-9A-F]' * 16)) if shader_paths(os.path.basename(d), None)[0]]
 
 def last_log(i):
     logs = sorted(glob.glob(os.path.join(data_dir(i), 'logs', '*.log')))

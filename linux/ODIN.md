@@ -59,6 +59,17 @@ system has none; SDL3 is the system's (`/usr/lib64/libSDL3.so.0` copied as the f
 - `hle_codec_video.c`, `hle_fpslock.c`: the frame limit stands aside while the game's movie decoder (nn::codec, AV1) gives pictures. At a
   30 fps cap the title film and the cutscene films ran at half speed (150 pictures in 5 s against 300 at 60), out of step with their
   sound; with this 300 in 5 s at either cap.
+- `AppRun`: `TU_DEBUG=nolrzfc` on the Adreno 830 (`NX_LRZ_FC=1` leaves the driver's default). With Mesa 26.3.1's LRZ fast clear,
+  Ocarina of Time's sun shadow map (4096x4096, drawn once per area) came out with whole LRZ blocks missing: Castle Town's floor was a
+  stepped chessboard of light and shadow. Same frame rate without it (57.5 fps either way in Castle Town).
+- `vka_exec.c`: upstream v1.1.0 forces occlusion queries on Turnip with an Adreno 8xx (an Android GPU hang); not on the Linux host,
+  where `DM_VK_OCCLUSION=0` played for days without one: 47.4 fps forced, 57.8 without, in Castle Town.
+- `vka_memu_draw.inc`: `DM_VK_MEMU_ARG_ALIGN` defaults to 0 with Turnip on an Adreno 8xx: from the aligned copy the mesh dispatch
+  arguments were sometimes read before they were written, and Hyrule Field's grass came and went.
+- `linux/shim/shim_media.c`: H.264 movies and AAC sound through the system's libavcodec (FFmpeg 4-8, opened at run time; `NX_AVCODEC=0`
+  off). Checked off the game only (bit-exact against ffmpeg); no Ocarina of Time movie is H.264.
+- Launcher: in Game Mode gamescope gives the window no keyboard focus, so GTK drew no focus ring and the pad seemed dead: the focused
+  button or row has its own mark (`aw-pad`). A pack whose shader library has the host's ABI stays playable after an update.
 - `vka_tex.c`: on the Linux host, memory pressure (PSI) no longer lets the image cache evict GPU-written images (`DM_VK_IMG_GPU_PSI`,
   default 0 here); MemAvailable under 512 MiB does (`DM_VK_IMG_GPU_AVAIL_MB`). An area load's page faults (the game from the SD card,
   the RAM saver's files) passed the shrink mark with 7 GiB free; four 1280x720 targets and two others went, and the pause menu

@@ -2,7 +2,7 @@
 
 Asterwake is an Android player fork of [Banana Native v0.3.51](https://git.eden-emu.dev/moceure/BananaNative). The default APK includes the Android game profiles listed in [gradle.properties](android/app/gradle.properties). Ocarina of Time and Kirby Air Riders have additional settings tested on the Snapdragon 8 Gen 2 AYN Thor with Adreno 740. The fork installs alongside upstream as `dev.asterwake.android` and keeps its own saves and caches.
 
-**Asterwake 1.0.0** is the APK `asterwake-1.0.0.apk` (Android version code 218), built from the source tagged `v1.0.0`. See [what was measured and current limits](README.md#measured-on-the-thor).
+**Asterwake 1.0.0** is the APK `asterwake-1.0.0.apk` (Android version code 218), built from the source tagged `v1.0.0`. See [what was measured and current limits](https://github.com/Link-248/asterwake#measured-on-the-thor).
 
 ## First launch
 

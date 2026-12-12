@@ -232,7 +232,13 @@ static int oq_on(void) {
     if (g_oq >= 0) return g_oq;
     g_oq = 0;
     // Turnip on an Adreno 8xx hangs the GPU without the queries: Ocarina of Time, 16 to 18 s into play, 4 of 4 runs on an 830 (issue 28, cause not found)
+    // Not on the aarch64 Linux host: the Odin 3 (Adreno 830, Mesa's Turnip) played Ocarina of Time for days with DM_VK_OCCLUSION=0 and no hang, 47 -> 60 fps in Castle Town
+    // and 29 -> 44 in Hyrule Field (the queries split its passes); forcing them there cost that whole gain (2026-12-12)
+#ifdef NX_LINUX
+    if (0)
+#else
     if (!VKA_ENV("DM_VK_OCCLUSION", 1) && vka_ok() && V.driver_id == VK_DRIVER_ID_MESA_TURNIP && V.props.deviceID >> 24 == 0x44)
+#endif
         VLOG("occlusion queries: DM_VK_OCCLUSION=0 not taken on Turnip with an Adreno 8xx (its GPU hangs without them): counted");
     else if (!VKA_ENV("DM_VK_OCCLUSION", 1)) { VLOG("occlusion queries: off (DM_VK_OCCLUSION=0): every samples-passed report writes 1"); return 0; }
     if (!vka_ok()) { VRED("occlusion queries: no device: every samples-passed report writes 1"); return 0; }

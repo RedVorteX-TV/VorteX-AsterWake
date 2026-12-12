@@ -249,7 +249,7 @@
     X(DM_VK_MAPS_SUBBLOCK,       VKS_AT_USE, restart, mem, "", 0, "Track 4 KiB protection changes within 64 KiB map snapshot blocks") \
     X(DM_VK_MDI_GPU,             1, live, draw, "", 0, "0: reads an indirect-count multi-draw's count on the CPU while recording and makes each record a draw of its...") \
     X(DM_VK_MEMLOG,              VKS_AT_USE, env, mem, "", 0, "=<MiB>: a memory: log line each time the replay's placed pools, images and scratch memory have taken that...") \
-    X(DM_VK_MEMU_ARG_ALIGN,      1, live, shader, "", 0, "0: a mesh dispatch through compute reads its indirect arguments from the record's words 3-5, as before: not at a 16-byte boundary...") \
+    X(DM_VK_MEMU_ARG_ALIGN,      VKS_AT_USE, live, shader, "", 0, "(default 1; 0 with Turnip on an Adreno 8xx: its grass came and went) 0: a mesh dispatch through compute reads its indirect arguments from the record's words 3-5, as before: not at a 16-byte boundary...") \
     X(DM_VK_MEMU_BENCH,          VKS_AT_USE, restart, shader, "", 0, "1: runs a compute benchmark once the Vulkan device is made and logs mesh bench: lines: first the invocations...") \
     X(DM_VK_MEMU_LIB,            VKS_AT_USE, env, host, "", 0, "(read outside vk_android) =<dmsh_vk.lib> t_android_memu: converts every task and mesh module of that library to compute (both GL depth...") \
     X(DM_VK_MEMU_OUT,            VKS_AT_USE, env, host, "", 0, "(read outside vk_android) =<dir>: with DM_VK_MEMU_LIB, t_android_memu writes each module (folded) and its converted forms there (keep...") \

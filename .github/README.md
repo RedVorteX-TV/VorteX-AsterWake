@@ -132,6 +132,9 @@ The Android app is **GPL-3.0-or-later** as a whole; the full notices are in [and
 licence ([LICENSE-MIT](../LICENSE-MIT)), and other
 third-party code keeps its own. Each release's source is tagged with its version.
 
+**This fork:** RedVorteX-TV, with [Claude](https://claude.ai) (Anthropic) as co-developer through Claude Code: it wrote and
+measured most of the Linux and Odin 3 work with RedVorteX-TV, and its commits carry `Co-Authored-By: Claude`.
+
 **Built on** [nxnative](https://github.com/seedds/nxnative) by seedds (MIT), through
 [Banana Native](https://git.eden-emu.dev/moceure/BananaNative) and its contributors (listed below).
 

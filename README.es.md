@@ -137,6 +137,9 @@ La app es **GPL-3.0-or-later** en su conjunto; los avisos completos están en [a
 [dm/third_party](dm/third_party/README.md), y el texto de la GPL en [LICENSE](LICENSE). Los archivos de nxnative mantienen
 su licencia MIT ([LICENSE-MIT](LICENSE-MIT)), y el resto del código de terceros mantiene la suya.
 
+**Este fork:** RedVorteX-TV, con [Claude](https://claude.ai) (Anthropic) como codesarrollador a través de Claude Code: escribió y
+midió con RedVorteX-TV la mayor parte del trabajo de Linux y de la Odin 3, y sus commits llevan `Co-Authored-By: Claude`.
+
 **Basado en** [Asterwake](https://github.com/Link-248/asterwake) de Link-248, [nxnative](https://github.com/seedds/nxnative)
 de seedds (MIT) y [Banana Native](https://git.eden-emu.dev/moceure/BananaNative) con sus colaboradores. La lista completa
 de proyectos, bibliotecas y colaboradores está en los [créditos del README en inglés](README.md#licence-and-credits).

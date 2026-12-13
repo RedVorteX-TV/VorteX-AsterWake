@@ -44,6 +44,13 @@ Open it from the desktop or from its Steam shortcut `Asterwake` (`launcher_gtk.p
   5,596 pipelines, several minutes, once; later starts 1.6 s).
 - **Add to Steam**, for Game Mode (`--steam --close-steam` from a terminal).
 - **Update Asterwake...**, above.
+- **Update to …** (top of the window): at each start the launcher asks GitHub for the newest release of the fork
+  (`RedVorteX-TV/VorteX-AsterWake`, tags `Asterwake-<release>`; the image's `usr/share/asterwake/source` names it: lines
+  `release` from `linux/appimage/RELEASE` and `updates` from `NX_UPDATE_REPO` at build time). A newer one shows the button: it
+  downloads the release's AppImage beside this one, checks its size, its sha256 (from GitHub) and that it is an ELF file, puts it
+  in place and offers to restart. Games, packs, saves and settings are kept. Log: `~/.local/share/asterwake/packer/update.log`;
+  `NX_UPDATE_CHECK=0` turns the check off. Making a release: bump `RELEASE`, build, and attach `Asterwake-aarch64.AppImage` to a
+  release tagged `Asterwake-<release>`.
 - **GPU always at full speed** (Settings › Memory and device, `NX_GPU_MAX=1`; off by default): while the game runs the GPU
   stays at its top clock (1100 MHz on the Odin 3) through `armada-powerd`'s manual GPU clock (`org.armada.Power`, SteamOS
   Manager's `GpuPerformanceLevel1`; no root). Its `simple_ondemand` governor had dropped the GPU from 1100 to 160-342 MHz
@@ -79,6 +86,19 @@ system has none; SDL3 is the system's (`/usr/lib64/libSDL3.so.0` copied as the f
   default 0 here); MemAvailable under 512 MiB does (`DM_VK_IMG_GPU_AVAIL_MB`). An area load's page faults (the game from the SD card,
   the RAM saver's files) passed the shrink mark with 7 GiB free; four 1280x720 targets and two others went, and the pause menu
   (inventory, save) that reads them was black: 8 of 13 runs with them gone, 0 of 9 without; forced, black at once.
+- Launcher, Prepare that did nothing (1.0.1): a game file chosen outside the folders the launcher searches (`~/Games` two levels
+  deep, a card's top three levels; `~/Downloads`, for one) had no card, so Prepare had no progress bar to set: `Download` made
+  the packs folder and then stopped on an `AttributeError` that only stderr saw. No download, no `prepare-<ID>.log`, no message.
+  Now a chosen file (`~/.config/asterwake/<ID>.nup`) always has its card, and the game being prepared gets one even without it.
+  Neither window fails silently any more: every uncaught exception goes to `~/.local/share/asterwake/launcher.log` with its
+  traceback, the step is stopped and a message names the log (GTK: every button and answer goes through `guard`; PyQt6: a
+  `sys.excepthook`, which also keeps PyQt from aborting). `launcher.log` records each step's start (command without the script,
+  pid, its log) and exit code. `systemd-inhibit` (and `kde-inhibit` in the PyQt6 window) is tried first with `true` under a
+  5 s limit; one that fails or hangs (logind or polkit asking or not answering) is left out and noted in both logs. Every curl of
+  a step gives up on a dead connection (30 s to connect, under 1 KB/s for 90 s; a `.curlrc` through `CURL_HOME`, which also
+  reaches `linux-pack.sh setup`). A step with no output and nothing written for 60 s (`NX_PREPARE_QUIET_S`) asks: stop, or keep
+  waiting (then asked again after twice as long). The PyQt6 window's Stop ended the window too (the step shared its process
+  group): steps start under `setsid` now.
 
 ## Measured (Ocarina of Time, 2026-12-10)
 

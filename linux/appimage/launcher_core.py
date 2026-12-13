@@ -104,6 +104,12 @@ def games():
         e = g.setdefault(i, {})
         e.setdefault('nup', f); e.setdefault('name', nup_name(f))
     for i in leftover_ids(): g.setdefault(i, {}).setdefault('name', i)
+    # A game file chosen by hand ("Add a game file", <ID>.nup in CONF) has its card even when it lies outside the folders searched above (~/Downloads,
+    # deeper on a card): without one, Prepare had no card to show its progress on and stopped on an exception (nothing seen, the packs folder made)
+    for p in glob.glob(os.path.join(CONF, '[0-9A-F]' * 16 + '.nup')):
+        try: f = open(p).read().strip()
+        except OSError: continue
+        if os.path.isfile(f): g.setdefault(os.path.basename(p)[:16], {}).setdefault('name', nup_name(f))
     for i, e in g.items():
         try:
             f = open(os.path.join(CONF, i + '.nup')).read().strip()
@@ -421,8 +427,116 @@ def prepare_scripts(nup, out):
     need = not (os.access(os.path.join(src, 'linux/tools/linux-pack.sh'), os.X_OK) and os.access(os.path.join(PE, 'venv/bin/python'), os.X_OK)
                 and os.access(os.path.join(PE, 'dotnet/dotnet'), os.X_OK))
     u, c, part = SRC.get('url'), SRC['commit'], src + '.part'
-    tools = (f'set -e; rm -rf "{part}"; mkdir -p "{part}"; curl -fsSL --retry 3 "{u}/archive/{c}.tar.gz" | tar -xz -C "{part}" --strip-components=1; '
+    # (curl gives up on a dead connection: 30 s to connect, under 1 KB/s for 90 s; the stage lines are the window's step text and the log's first lines)
+    tools = (f'set -e; rm -rf "{part}"; mkdir -p "{part}"; echo "stage: Downloading the Asterwake source (about 130 MB)…"; '
+             f'curl -fsSL --retry 3 --connect-timeout 30 --speed-limit 1024 --speed-time 90 "{u}/archive/{c}.tar.gz" | tar -xz -C "{part}" --strip-components=1 '
+             f'|| {{ echo "[RED] downloading {u}/archive/{c}.tar.gz failed (no network, or GitHub did not answer)"; exit 1; }}; '
+             f'echo "stage: Python packages and the .NET 10 runtime (several minutes)…"; '
              f'NX_PACK_ENV="{PE}" "{part}/linux/tools/linux-pack.sh" setup; rm -rf "{src}"; mv "{part}" "{src}"; '
              f'for o in "{PE}"/src-*; do [ "$o" = "{src}" ] || rm -rf "$o"; done') if need else None
     pack = f'NX_PACK_ENV="{PE}" exec "{src}/linux/tools/linux-pack.sh" {shq(nup)} -j 4 -J 6 --made-by "AppImage {SRC["commit"]}" --out "{out}.new"'
     return tools, pack, src
+
+
+# ---- launcher.log (AppRun's own log): what the window did, since a menu entry or Steam shows none of its output
+def llog(msg):
+    try:
+        import time
+        d = os.path.join(os.environ.get('XDG_DATA_HOME') or os.path.join(HOME, '.local/share'), 'asterwake'); os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, 'launcher.log'), 'a') as f: f.write(time.strftime('%Y-%m-%d %H:%M:%S ') + 'launcher: ' + msg + '\n')
+    except OSError: pass
+LLOG = '~/.local/share/asterwake/launcher.log'
+
+def log_exception(t, v, tb):
+    import traceback
+    llog('exception: ' + ''.join(traceback.format_exception(t, v, tb)).rstrip().replace('\n', '\n    '))
+
+# ---- the inhibitor a Prepare step runs under (no sleep while it runs). It is tried first with a command that cannot hang: a logind or polkit that asks
+# for authorization or does not answer would hold the step before its first command (no download, an empty log). On failure the step runs without it
+_inhibit = {}
+def inhibitor(names=('systemd-inhibit',)):
+    """(the command prefix, or [], and a note to log when an inhibitor exists but does not work)"""
+    if names in _inhibit: return _inhibit[names]
+    import tempfile
+    cmd, notes = [], []
+    for n in names:
+        if not shutil.which(n): continue
+        c = ['kde-inhibit', '--power', '--screenSaver'] if n == 'kde-inhibit' else ['systemd-inhibit', '--what=idle:sleep', '--why=Asterwake']
+        with tempfile.TemporaryFile() as err:   # (a file, not a pipe: a child left holding a pipe would hold run() after the timeout)
+            try:
+                r = subprocess.run(c + ['true'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err, timeout=5, start_new_session=True)
+                why = None if r.returncode == 0 else f'exit {r.returncode}'
+            except subprocess.TimeoutExpired: why = 'no answer in 5 s'
+            except OSError as e: why = str(e)
+            if why: err.seek(0); why += (': ' + err.read().decode(errors='replace').strip()[:200]).rstrip(': ')
+        if not why: cmd = c; break
+        notes.append(f'{n} does not work here ({why})')
+    note = ('; '.join(notes) + ': preparing without it (the device may sleep while it runs)') if notes and not cmd else ''
+    if note: llog('inhibit: ' + note)
+    _inhibit[names] = (cmd, note)
+    return cmd, note
+
+def step_env():
+    """The environment of a Prepare step: every curl in it (the launcher's and linux-pack.sh's) gives up on a dead connection instead of waiting
+    for ever, through a .curlrc of its own (CURL_HOME)"""
+    d = os.path.join(PE, 'curl')
+    try:
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, '.curlrc'), 'w') as f: f.write('connect-timeout = 30\nspeed-limit = 1024\nspeed-time = 90\n')
+    except OSError: return None
+    return dict(os.environ, CURL_HOME=d)
+
+def tree_size(paths):
+    """Bytes under these paths (files only, links not followed): a step that prints nothing still shows it is working by writing"""
+    n = 0
+    for root in paths:
+        if os.path.isfile(root):
+            try: n += os.lstat(root).st_size
+            except OSError: pass
+        for dp, dn, fn in os.walk(root):
+            for f in fn:
+                try: n += os.lstat(os.path.join(dp, f)).st_size
+                except OSError: pass
+    return n
+
+QUIET_S = int(os.environ.get('NX_PREPARE_QUIET_S') or 60)
+def quiet_text(secs, log):
+    return (f'Preparing has shown no progress for {secs // 60} min {secs % 60} s: no output and nothing written. It may be stuck (no network, or the '
+            f'system waiting for something).\n\nIts log: {tilde(log)}\n{LLOG}\n\nStop preparing, or keep waiting?')
+
+# ---- updates: the newest release of the fork this AppImage comes from (the source file's "updates <owner/repo>" and "release <version>" lines; tags
+# Asterwake-<version>, version armada-X.Y.Z). NX_UPDATE_CHECK=0 turns the check off
+def _vtuple(v): return tuple(int(x) for x in re.findall(r'\d+', v or ''))
+
+def check_update():
+    """{'version', 'tag', 'url' (asset), 'size', 'sha256' or None, 'page'} when the repository has a newer release than this AppImage, else None
+    (also on any error: no network is not worth a message)"""
+    repo, mine = SRC.get('updates'), SRC.get('release')
+    if not repo or not mine or os.environ.get('NX_UPDATE_CHECK') == '0': return None
+    import json, urllib.request
+    try:
+        req = urllib.request.Request(f'https://api.github.com/repos/{repo}/releases/latest', headers={'Accept': 'application/vnd.github+json', 'User-Agent': 'Asterwake-launcher'})
+        with urllib.request.urlopen(req, timeout=10) as r: rel = json.load(r)
+    except Exception as e:
+        llog(f'update check: {type(e).__name__}: {e}'); return None
+    tag = rel.get('tag_name') or ''; ver = tag[len('Asterwake-'):] if tag.startswith('Asterwake-') else tag
+    if ver.split('-')[0] != mine.split('-')[0] or _vtuple(ver) <= _vtuple(mine):
+        llog(f'update check: newest {tag or "?"}, this AppImage {mine}'); return None
+    a = next((a for a in rel.get('assets', []) if a.get('name', '').endswith('.AppImage')), None)
+    if not a: return None
+    d = a.get('digest') or ''
+    llog(f'update check: {tag} is newer than {mine}')
+    return {'version': ver, 'tag': tag, 'url': a.get('browser_download_url'), 'size': a.get('size'), 'sha256': d[7:] if d.startswith('sha256:') else None,
+            'page': rel.get('html_url'), 'notes': (rel.get('body') or '').strip()}
+
+def update_script(u):
+    """The script that downloads the new AppImage beside this one and puts it in its place (checked: size, sha256 when GitHub gives it, ELF)"""
+    new = SELF + '.new'
+    chk = f'[ "$(sha256sum "{new}" | cut -d" " -f1)" = "{u["sha256"]}" ] || {{ echo "[RED] the download is not the release file (sha256)"; rm -f "{new}"; exit 1; }}; ' if u.get('sha256') else ''
+    return (f'set -e; rm -f "{new}"; echo "stage: Downloading {u["tag"]}…"; curl -fsSL --retry 3 --connect-timeout 30 --speed-limit 1024 --speed-time 90 '
+            f'-o "{new}" {shq(u["url"])} || {{ rm -f "{new}"; echo "[RED] the download failed (no network?)"; exit 1; }}; '
+            f'[ "$(stat -c %s "{new}")" = "{u["size"]}" ] || {{ echo "[RED] the download is incomplete"; rm -f "{new}"; exit 1; }}; ' + chk +
+            f'[ "$(head -c 4 "{new}" | od -An -c | tr -d " ")" = "177ELF" ] || {{ echo "[RED] the download is not an AppImage"; rm -f "{new}"; exit 1; }}; '
+            f'chmod +x "{new}"; mv -f "{new}" "{SELF}"; echo "updated: {u["tag"]}"')
+
+def can_self_update(): return os.path.isfile(SELF) and SELF.endswith('.AppImage') and os.access(os.path.dirname(SELF) or '.', os.W_OK)

@@ -7,7 +7,7 @@
 #   launcher_gtk.py              the window
 #   launcher_gtk.py --selftest   builds every page without a display loop and prints what it found (for tests)
 # Play ends this window and starts the game in its place (exec), so a Steam shortcut of this window follows the game as its own process.
-import os, re, sys, ctypes, shutil, signal, subprocess, tempfile
+import os, re, sys, time, ctypes, shutil, signal, subprocess, tempfile, threading
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from launcher_core import *   # noqa: F401,F403 (APPDIR, SELF, CONF, games(), env_read, env_write, ...)
 import launcher_core as core
@@ -67,13 +67,12 @@ DEVICE = [
     ('NX_FRAMEGEN_MULT', 'Frames per game frame', '', [(None, '2x'), ('3', '3x'), ('4', '4x')], None),
 ]
 
-# launcher.log (AppRun's own log): what the controller code saw, since Steam shows none of the launcher's output
-def llog(msg):
-    try:
-        import time
-        with open(os.path.join(os.environ.get('XDG_DATA_HOME') or os.path.expanduser('~/.local/share'), 'asterwake', 'launcher.log'), 'a') as f:
-            f.write(time.strftime('%Y-%m-%d %H:%M:%S ') + 'launcher: ' + msg + '\n')
-    except OSError: pass
+# An exception in a GTK callback is only printed to stderr, which nobody sees from a menu entry or Steam: the window just does nothing (a player's
+# Prepare: "Download" pressed, the packs folder made, no download). Every uncaught exception goes to launcher.log (llog, launcher_core) too, and the
+# window's own callbacks (guard) show it
+def _hook(t, v, tb, _old=sys.excepthook):
+    log_exception(t, v, tb); _old(t, v, tb)
+sys.excepthook = _hook
 
 # ---- the controller: SDL3's gamepad events, read on the GTK main loop (no SDL window: SDL reads the pads by themselves)
 class Pad:
@@ -159,7 +158,8 @@ class CycleRow(Adw.ActionRow):
 class App(Adw.Application):
     def __init__(self):
         super().__init__(application_id='io.asterwake.Launcher', flags=Gio.ApplicationFlags.NON_UNIQUE)
-        self.after = None; self.proc = None; self.busy = None; self.dialog = None
+        self.after = None; self.proc = None; self.busy = None; self.dialog = None; self.busy_e = None
+        self.bar = self.step_lab = None; self.pulse = self.watchdog = None; self.update = None
         self.connect('activate', self.on_activate)
         for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):   # (GLib's loop holds Python's handlers back: a kill by PID would wait for the next event)
             _signal_add(GLib.PRIORITY_HIGH, sig, lambda *_: (self.quit(), False)[1])
@@ -177,6 +177,7 @@ class App(Adw.Application):
         self.marked = None; self.win.connect('notify::focus-widget', lambda *_: self.mark_focus())
         self.pad = Pad(self.on_pad)
         GLib.idle_add(self.focus_first)
+        threading.Thread(target=lambda: (lambda u: GLib.idle_add(self.update_found, u) if u else None)(check_update()), daemon=True).start()
         # On an Adreno 830 the white-screen fix is on by default: offered at the first start while its helper is missing (once; the button stays)
         asked = os.path.join(CONF, '.gpumem-asked')
         if gpumem_needed() and adreno830() and env_read(os.path.join(CONF, 'settings.env')).get('NX_GPU_SWAP') != '1' and not os.path.exists(asked):
@@ -201,16 +202,37 @@ class App(Adw.Application):
             b = Gtk.Button(label=text); b.connect('clicked', fn); btns.append(b)
         if gpumem_needed():
             b = Gtk.Button(label='Fix the white screen'); b.connect('clicked', lambda *_: self.fix_white()); btns.append(b); self.fix_btn = b
+        self.upd_btn = Gtk.Button(label='Update', css_classes=['suggested-action'], visible=False); self.upd_btn.connect('clicked', lambda *_: self.guard(self.offer_update))
+        btns.append(self.upd_btn)
         if GAME_MODE: btns.append(self.button('Quit', lambda *_: self.quit()))
         self.refresh()
         return Adw.NavigationPage(title='Asterwake', tag='home', child=self.toolbar('Asterwake', sc, btns))
 
     def button(self, text, fn, kind=None):
-        b = Gtk.Button(label=text, css_classes=['aw-big'] + ([kind] if kind else [])); b.connect('clicked', fn); return b
+        b = Gtk.Button(label=text, css_classes=['aw-big'] + ([kind] if kind else [])); b.connect('clicked', lambda *a: self.guard(fn, *a)); return b
+
+    # ---- an exception in one of the window's own callbacks: logged with its traceback, a step stopped, the window usable again, and shown
+    def guard(self, fn, *args):
+        try: return fn(*args)
+        except Exception as e: self.oops(e)
+
+    def oops(self, e):
+        log_exception(*sys.exc_info())
+        if self.pulse: GLib.source_remove(self.pulse); self.pulse = None
+        if self.watchdog: GLib.source_remove(self.watchdog); self.watchdog = None
+        if self.proc:
+            try: os.killpg(os.getpgid(self.proc.pid), signal.SIGTERM)
+            except OSError: pass
+        self.busy = None; self.proc = None; self.done_cb = None
+        try: self.refresh()
+        except Exception: log_exception(*sys.exc_info())
+        self.tell(f'Something went wrong: {type(e).__name__}: {e}\n\nThe details are in {LLOG}.')
 
     def refresh(self):
         while (c := self.list.get_first_child()): self.list.remove(c)
+        self.bar = self.step_lab = None   # (the busy card makes them again: never a widget of a card already gone)
         g = games(); hs = hosts(); self.in_steam = in_steam()
+        if self.busy and self.busy not in g and self.busy_e: g[self.busy] = dict(self.busy_e)   # (the game being prepared always has its card)
         for i in sorted(g, key=lambda k: (k not in hs, g[k].get('name', k).lower())): self.list.append(self.card(i, g[i]))
         if not g: self.list.append(Gtk.Label(label='No games found. Put a game file (.nup) in ~/Games, or press “Add a game file”.', wrap=True))
         foot = Gtk.Label(label=f"This AppImage: {SRC.get('version', '?')} · games it can run: {len(hs)} · packs in {tilde(PACKS)}", css_classes=['aw-dim'], halign=Gtk.Align.START)
@@ -331,12 +353,12 @@ class App(Adw.Application):
 
     # ---- messages (in the window: a controller reaches them)
     def ask(self, text, yes_text, then, no_text='Cancel'):
-        if os.environ.get('NX_LAUNCHER_YES') == '1': then(); return
+        if os.environ.get('NX_LAUNCHER_YES') == '1': self.guard(then); return
         dl = Adw.AlertDialog(heading='Asterwake', body=text); dl.add_response('no', no_text); dl.add_response('yes', yes_text)
         dl.set_response_appearance('yes', Adw.ResponseAppearance.SUGGESTED); dl.set_default_response('yes'); dl.set_close_response('no')
         def done(d, r):
             self.dialog = None
-            if r == 'yes': then()
+            if r == 'yes': self.guard(then)
         dl.connect('response', done); self.dialog = dl; dl.present(self.win)
 
     def tell(self, text):
@@ -558,35 +580,66 @@ class App(Adw.Application):
         self.out = os.path.join(PACKS, i)
         tools, pack, _ = prepare_scripts(nup, self.out)
         def go():
-            self.busy = i; self.log = os.path.join(PE, f'prepare-{i}.log'); os.makedirs(PE, exist_ok=True); os.makedirs(PACKS, exist_ok=True)
+            self.busy = i; self.busy_e = {'name': nup_name(nup), 'nup': nup}
+            self.log = os.path.join(PE, f'prepare-{i}.log'); os.makedirs(PE, exist_ok=True); os.makedirs(PACKS, exist_ok=True)
+            llog(f'prepare: {i} from {nup}' + (' (the pack tools first)' if tools else ''))
             self.refresh(); self.pack_script = pack
-            if tools: self.step_lab.set_label('Downloading the pack tools (about 10 minutes, once)…'); self.pulse = GLib.timeout_add(300, lambda: (self.bar.pulse(), True)[1]); self.start(tools, self.tools_done)
+            if not self.bar: raise RuntimeError(f'no card to show the progress of {i} on')
+            if tools:
+                self.step_lab.set_label('Downloading the pack tools (about 10 minutes, once)…')
+                self.pulse = GLib.timeout_add(300, lambda: (self.bar.pulse() if self.bar else None, True)[1])
+                self.start(tools, self.tools_done, 'pack tools', [PE])
             else: self.run_pack()
         if tools: self.ask('Preparing needs the pack tools of this Asterwake version, once: its source (about 130 MB), Python packages and the .NET 10 runtime. About 10 minutes. Download them now?', 'Download', go)
-        else: go()
+        else: self.guard(go)
 
-    def start(self, script, done):
-        inh = ['systemd-inhibit', '--what=idle:sleep', '--why=Asterwake'] if shutil.which('systemd-inhibit') else []
+    def start(self, script, done, what, watch):
+        inh, note = inhibitor()   # (tried first: a systemd-inhibit that hangs would hold the step before its first command)
         self.logf = open(self.log, 'w')
-        self.proc = subprocess.Popen(inh + ['sh', '-c', script], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
-        self.done_cb = done; self.partial = b''
-        GLib.io_add_watch(self.proc.stdout, GLib.PRIORITY_DEFAULT, GLib.IOCondition.IN | GLib.IOCondition.HUP, self.output)
+        if note: self.logf.write('note: ' + note + '\n'); self.logf.flush()
+        self.proc = subprocess.Popen(inh + ['sh', '-c', script], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True, env=step_env())
+        llog(f'start: {what}: {" ".join(inh + ["sh", "-c"])} <{len(script)} bytes>, pid {self.proc.pid}, log {self.log}')
+        self.done_cb = done; self.partial = b''; self.what = what
+        # no output and nothing written for QUIET_S seconds: the player is asked (stop or keep waiting) instead of a bar that pulses for ever
+        self.watch = watch; self.last_act = time.monotonic(); self.act_size = None; self.quiet = QUIET_S
+        if self.watchdog: GLib.source_remove(self.watchdog)
+        self.watchdog = GLib.timeout_add_seconds(min(15, max(1, QUIET_S // 4)), lambda: self.guard(self.check_quiet) or False)
+        GLib.io_add_watch(self.proc.stdout, GLib.PRIORITY_DEFAULT, GLib.IOCondition.IN | GLib.IOCondition.HUP, lambda *a: bool(self.guard(self.output, *a)))
+
+    def check_quiet(self):
+        if not self.proc: self.watchdog = None; return False
+        now = time.monotonic()
+        if now - self.last_act < min(30, self.quiet / 2): return True
+        size = tree_size(self.watch)
+        if size != self.act_size:
+            if self.act_size is not None: self.last_act = now
+            self.act_size = size
+        quiet = int(now - self.last_act)
+        if quiet >= self.quiet and not self.dialog:
+            llog(f'quiet: {self.what}: no output and nothing written for {quiet} s (pid {self.proc.pid})')
+            self.quiet = min(self.quiet * 2, 900); self.last_act = now
+            self.ask(quiet_text(quiet, self.log), 'Stop preparing', self.stop_now, 'Keep waiting')
+        return True
 
     def output(self, src, cond):
         data = os.read(self.proc.stdout.fileno(), 65536) if self.proc else b''
         if data:
+            self.last_act = time.monotonic()
             self.partial += data; *lines, self.partial = self.partial.split(b'\n')
             for l in (x.decode('utf-8', 'replace') for x in lines):
                 self.logf.write(l + '\n')
                 m = re.match(r'progress (\d+) (\d+)', l)
                 if m and int(m.group(2)):
+                    if not self.bar: continue
                     a, b = int(m.group(1)), int(m.group(2)); self.bar.set_fraction((5 + 90 * a // b) / 100); self.step_lab.set_label(f'Shaders: {a} of {b}')
+                elif not self.bar: continue
                 elif 'rewriting' in l: self.bar.set_fraction(0.02); self.step_lab.set_label('Rewriting the game code…')
                 elif l.startswith('stage: '): self.step_lab.set_label(l[7:])
                 elif 'linux-pack' in l or 'translator' in l or 'ready:' in l: self.step_lab.set_label(l[:100])
             self.logf.flush(); return True
-        rc = self.proc.wait() if self.proc else 1; self.logf.close()
-        if getattr(self, 'pulse', None): GLib.source_remove(self.pulse); self.pulse = None
+        rc = self.proc.wait() if self.proc else 1; self.logf.close(); llog(f'finished: {getattr(self, "what", "?")}: exit {rc}')
+        if self.watchdog: GLib.source_remove(self.watchdog); self.watchdog = None
+        if self.pulse: GLib.source_remove(self.pulse); self.pulse = None
         cb = self.done_cb; self.done_cb = None
         if cb: cb(rc == 0)
         return False
@@ -597,7 +650,7 @@ class App(Adw.Application):
 
     def run_pack(self):
         shutil.rmtree(self.out + '.new', ignore_errors=True); self.bar.set_fraction(0.01); self.step_lab.set_label('Reading the game file…')
-        self.start(self.pack_script, self.pack_done)
+        self.start(self.pack_script, self.pack_done, 'prepare', [self.out + '.new', self.out + '-work'])
 
     def pack_done(self, ok):
         if not ok or not os.path.isfile(os.path.join(self.out + '.new', 'pack.tsv')):
@@ -618,14 +671,47 @@ class App(Adw.Application):
         self.busy = None; self.proc = None; self.refresh(); print('failed: ' + what, flush=True)
         self.tell(what + f'\n\nThe last lines of its log ({tilde(self.log)}):\n\n' + '\n'.join(tail))
 
-    def stop(self):
-        def now():
-            if not self.proc: return
-            self.done_cb = None
-            try: os.killpg(os.getpgid(self.proc.pid), signal.SIGTERM)
-            except OSError: self.proc.kill()
-            shutil.rmtree(self.out + '.new', ignore_errors=True); self.busy = None; self.proc = None; self.refresh()
-        self.ask('Stop preparing? The game keeps its current pack.', 'Stop', now)
+    def stop(self): self.ask('Stop preparing? The game keeps its current pack.', 'Stop', self.stop_now)
+
+    def stop_now(self):
+        if not self.proc: return
+        self.done_cb = None; llog(f'stopped: {getattr(self, "what", "?")} (pid {self.proc.pid})')
+        if self.watchdog: GLib.source_remove(self.watchdog); self.watchdog = None
+        if self.pulse: GLib.source_remove(self.pulse); self.pulse = None
+        try: os.killpg(os.getpgid(self.proc.pid), signal.SIGTERM)
+        except OSError: self.proc.kill()
+        if getattr(self, 'updating', False): self.updating = False; self.proc = None; self.upd_btn.set_sensitive(True); self.upd_btn.set_label(f'Update to {self.update["version"]}'); return
+        shutil.rmtree(self.out + '.new', ignore_errors=True); self.busy = None; self.proc = None; self.refresh()
+
+    # ---- updates (launcher_core.check_update: the newest release of the fork this AppImage comes from), checked in the background at each start
+    def update_found(self, u):
+        self.update = u; self.upd_btn.set_label(f'Update to {u["version"]}'); self.upd_btn.set_visible(True)
+        return False
+
+    def offer_update(self):
+        u = self.update
+        if not u: return
+        if self.proc: self.tell('Wait until preparing ends.'); return
+        notes = u['notes'][:600] + ('…' if len(u['notes']) > 600 else '')
+        if not can_self_update():
+            self.tell(f'Asterwake {u["version"]} is out.\n\n{notes}\n\nDownload it from {u["page"]}'); return
+        self.ask(f'Asterwake {u["version"]} is out (this is {SRC.get("release")}).\n\n{notes}\n\nDownload it now? It replaces {tilde(SELF)}; '
+                 'your games, packs, saves and settings are kept.', 'Update', self.do_update)
+
+    def do_update(self):
+        u = self.update; self.updating = True; self.upd_btn.set_sensitive(False); self.upd_btn.set_label('Downloading the update…')
+        self.log = os.path.join(PE, 'update.log'); os.makedirs(PE, exist_ok=True)
+        self.start(update_script(u), self.update_done, 'update ' + u['tag'], [SELF + '.new'])
+
+    def update_done(self, ok):
+        self.updating = False; self.proc = None
+        if not ok:
+            self.upd_btn.set_sensitive(True); self.upd_btn.set_label(f'Update to {self.update["version"]}')
+            try: tail = open(self.log, errors='replace').read().splitlines()[-6:]
+            except OSError: tail = []
+            self.tell('The update was not installed.\n\n' + '\n'.join(tail)); return
+        self.upd_btn.set_visible(False)
+        self.ask(f'Asterwake {self.update["version"]} is installed. Start it now?', 'Restart', lambda: (setattr(self, 'after', [SELF]), self.quit()), 'Later')
 
 def selftest():
     """Every page built and torn down without a main loop: what the window would show (NX_LAUNCHER_YES answers yes)"""

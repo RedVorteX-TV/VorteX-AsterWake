@@ -94,6 +94,10 @@ echo "== Prepare will download $SU at $SC"
 printf 'commit %s\nurl %s\nversion %s\nchain %s\nabi %s\n' "$SC" "$SU" "$VER" \
   "$(sed -n 's/^#define DMSH_VK_CHAIN "\([0-9a-f]*\)".*/\1/p' "$ROOT/dm/gfx/nvn/dmsh_chain_vk.h")" \
   "$(sed -n 's/^#define DMSH_VK_ABI "\([0-9a-f]*\)".*/\1/p' "$ROOT/dm/gfx/nvn/dmsh_chain_vk.h")" > "$APPDIR/usr/share/asterwake/source"
+# the release this image is (linux/appimage/RELEASE, tag Asterwake-<release>) and the repository whose releases the launcher checks for a newer one
+# (NX_UPDATE_REPO; empty: no update check)
+REL=$(tr -d '[:space:]' < "$HERE/RELEASE" 2>/dev/null)
+printf 'release %s\nupdates %s\n' "${REL:-dev}" "${NX_UPDATE_REPO-RedVorteX-TV/VorteX-AsterWake}" >> "$APPDIR/usr/share/asterwake/source"
 # the checkout and toolbox this image is built from, for the launcher's "Update Asterwake..." (AppRun update): a local path, written at build time only
 printf 'repo %s\ntoolbox %s\n' "$ROOT" "${NX_TOOLBOX:-asterwake}" > "$APPDIR/usr/share/asterwake/build-source"
 cp "$ROOT/dm/gfx/vk_android/vka_known_transitions.tsv" "$APPDIR/usr/share/asterwake/known_transitions.tsv"

@@ -6,16 +6,27 @@
 #   launcher.py                 the window
 #   launcher.py --prepare <nup> prepare one game with a progress window only (for tests)
 # "Add to Steam" writes a Steam shortcut with the launch options filled in (AppRun --steam, steam_shortcut.py beside this file).
-import os, re, sys, glob, shutil, subprocess, signal
+import os, re, sys, time, glob, shutil, subprocess, signal, threading
 try: import steam_shortcut
 except ImportError: steam_shortcut = None
-from PyQt6.QtCore import Qt, QProcess, QTimer
+from PyQt6.QtCore import Qt, QProcess, QTimer, QProcessEnvironment, pyqtSignal
 from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (QApplication, QWidget, QLabel, QPushButton, QVBoxLayout, QHBoxLayout, QFrame, QScrollArea, QFileDialog,
                              QMessageBox, QProgressBar, QSizePolicy, QDialog, QComboBox, QGridLayout)
 
 from launcher_core import *   # (APPDIR, games(), env_read/env_write, OPTIONS, ...: launcher_core.py)
 import launcher_core
+
+# An uncaught exception in a slot: PyQt6 aborts the whole window with the default hook, and from a menu entry nobody sees the traceback. It goes to
+# launcher.log (launcher_core.llog), a step that was starting is stopped, and a message names the log
+def _hook(t, v, tb):
+    log_exception(t, v, tb); sys.__excepthook__(t, v, tb)
+    w = QApplication.activeWindow() if QApplication.instance() else None
+    win = next((x for x in (QApplication.topLevelWidgets() if QApplication.instance() else []) if isinstance(x, Window)), None)
+    if win: win.recover()
+    if QApplication.instance() and os.environ.get('NX_LAUNCHER_YES') != '1':
+        QMessageBox.warning(w, 'Asterwake', f'Something went wrong: {t.__name__}: {v}\n\nThe details are in {LLOG}.')
+sys.excepthook = _hook
 
 def yes(parent, text):   # NX_LAUNCHER_YES=1: every question answered yes (unattended tests)
     return os.environ.get('NX_LAUNCHER_YES') == '1' or QMessageBox.question(parent, 'Asterwake', text) == QMessageBox.StandardButton.Yes
@@ -99,13 +110,18 @@ QProgressBar::chunk { background: #2f6fde; border-radius: 6px; }
 """
 
 class Window(QWidget):
+    found = pyqtSignal(object)   # (an update found by the background check)
     def __init__(self):
         super().__init__(); self.setObjectName('root'); self.setWindowTitle('Asterwake'); self.resize(1100, 760)
-        self.proc = None; self.busy = None
+        self.proc = None; self.busy = None; self.busy_e = None; self.bar = self.step = None; self.update = None; self.updating = False
+        self.watchdog = QTimer(self); self.watchdog.timeout.connect(self.check_quiet)
         v = QVBoxLayout(self); v.setContentsMargins(24, 18, 24, 18); v.setSpacing(14)
         top = QHBoxLayout(); t = QLabel('Asterwake'); t.setObjectName('title'); top.addWidget(t); top.addStretch(1)
+        self.upd_btn = QPushButton('Update'); self.upd_btn.setObjectName('primary'); self.upd_btn.clicked.connect(self.offer_update); self.upd_btn.hide(); top.addWidget(self.upd_btn)
         for text, fn in (('Add a game file…', self.add_nup), ('Settings', self.settings), ('Open the Games folder', self.open_games)):
             b = QPushButton(text); b.clicked.connect(fn); top.addWidget(b)
+        self.found.connect(self.update_found)
+        threading.Thread(target=lambda: (lambda u: self.found.emit(u) if u else None)(check_update()), daemon=True).start()
         v.addLayout(top)
         help_ = QFrame(); help_.setObjectName('help'); h = QVBoxLayout(help_); h.setContentsMargins(16, 12, 16, 12)
         hl = QLabel('<b>How it works</b> &nbsp;1. Put the game file (<i>.nup</i>) in <i>~/Games</i>. &nbsp;2. <b>Prepare</b> it once (15-40 minutes; the '
@@ -121,6 +137,8 @@ class Window(QWidget):
     def refresh(self):
         box = QWidget(); box.setObjectName('root'); col = QVBoxLayout(box); col.setSpacing(12); col.setContentsMargins(0, 0, 0, 0)
         hs, chain, g = hosts(), SRC.get('chain'), games()
+        self.bar = self.step = None
+        if self.busy and self.busy not in g and self.busy_e: g[self.busy] = dict(self.busy_e)   # (the game being prepared always has its card)
         self.in_steam = in_steam()
         for i in sorted(g, key=lambda k: (k not in hs, g[k].get('name', k).lower())):
             col.addWidget(self.card(i, g[i], i in hs, chain))
@@ -231,25 +249,58 @@ class Window(QWidget):
         if need_tools and not yes(self, 'Preparing needs the pack tools of this Asterwake version, once:\n• its source (about 130 MB)\n'
                                                '• Python packages and the .NET 10 runtime (first time only)\n\nAbout 10 minutes. Download them now?'):
             return
-        self.busy, self.nup, self.out = i, nup, os.path.join(PACKS, i)
+        self.busy, self.nup, self.out = i, nup, os.path.join(PACKS, i); self.busy_e = {'name': nup_name(nup), 'nup': nup}
         self.log = os.path.join(PE, f'prepare-{i}.log'); os.makedirs(PE, exist_ok=True); os.makedirs(PACKS, exist_ok=True)
+        llog(f'prepare: {i} from {nup}' + (' (the pack tools first)' if need_tools else ''))
         self.refresh()
+        if not self.bar: raise RuntimeError(f'no card to show the progress of {i} on')
         if need_tools: self.step.setText('Downloading the pack tools (about 10 minutes, once)…'); self.bar.setRange(0, 0); self.run_tools()
         else: self.run_pack()
 
-    def start(self, script, done):
+    def start(self, script, done, what='prepare', watch=()):
+        inh, note = inhibitor(('kde-inhibit', 'systemd-inhibit'))   # (each tried first: one that hangs would hold the step before its first command)
         self.proc = QProcess(self); self.proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
-        self.logf = open(self.log, 'a'); self.proc.readyReadStandardOutput.connect(self.output)
-        self.proc.finished.connect(lambda code, st: done(code == 0 and st == QProcess.ExitStatus.NormalExit))
-        inh = ['kde-inhibit', '--power', '--screenSaver'] if shutil.which('kde-inhibit') else (['systemd-inhibit', '--what=idle:sleep', '--why=Asterwake'] if shutil.which('systemd-inhibit') else [])
-        args = inh + ['sh', '-c', script]; self.proc.start(args[0], args[1:])
+        env = step_env()
+        if env:
+            qe = QProcessEnvironment()
+            for k, v in env.items(): qe.insert(k, v)
+            self.proc.setProcessEnvironment(qe)
+        self.logf = open(self.log, 'a')
+        if note: self.logf.write('note: ' + note + '\n'); self.logf.flush()
+        self.proc.readyReadStandardOutput.connect(self.output)
+        self.proc.finished.connect(lambda code, st: (self.watchdog.stop(), llog(f'finished: {what}: exit {code}' + ('' if st == QProcess.ExitStatus.NormalExit else ' (killed)')),
+                                                     done(code == 0 and st == QProcess.ExitStatus.NormalExit)))
+        # (setsid: the step in a process group of its own, so Stop can end all of it; in the window's group, killpg ended the window too)
+        args = (['setsid'] if shutil.which('setsid') else []) + inh + ['sh', '-c', script]; self.proc.start(args[0], args[1:])
+        llog(f'start: {what}: {" ".join(args[:-1])} <{len(script)} bytes>, pid {self.proc.processId()}, log {self.log}')
+        # no output and nothing written for QUIET_S seconds: asked (stop or keep waiting) instead of a bar that runs for ever
+        self.what, self.watch, self.last_act, self.act_size, self.quiet = what, list(watch), time.monotonic(), None, QUIET_S
+        self.watchdog.start(1000 * min(15, max(1, QUIET_S // 4)))
+
+    def check_quiet(self):
+        if not self.proc: self.watchdog.stop(); return
+        now = time.monotonic()
+        if now - self.last_act < min(30, self.quiet / 2): return
+        size = tree_size(self.watch)
+        if size != self.act_size:
+            if self.act_size is not None: self.last_act = now
+            self.act_size = size
+        quiet = int(now - self.last_act)
+        if quiet >= self.quiet:
+            llog(f'quiet: {self.what}: no output and nothing written for {quiet} s')
+            self.quiet = min(self.quiet * 2, 900); self.last_act = now; self.watchdog.stop()
+            if yes(self, quiet_text(quiet, self.log).replace('Stop preparing, or keep waiting?', 'Stop it now?')): self.stop_step(); return
+            if self.proc: self.watchdog.start()
+
+    def recover(self):   # after an uncaught exception: no step left half started, the cards drawn again
+        try:
+            if self.proc and not self.updating: self.stop_step()
+            self.busy = None; self.refresh()
+        except Exception: log_exception(*sys.exc_info())
 
     def run_tools(self):
-        u, c, part = SRC.get('url'), SRC['commit'], self.src + '.part'
-        script = (f'set -e; rm -rf "{part}"; mkdir -p "{part}"; curl -fsSL --retry 3 "{u}/archive/{c}.tar.gz" | tar -xz -C "{part}" --strip-components=1; '
-                  f'NX_PACK_ENV="{PE}" "{part}/linux/tools/linux-pack.sh" setup; rm -rf "{self.src}"; mv "{part}" "{self.src}"; '
-                  f'for o in "{PE}"/src-*; do [ "$o" = "{self.src}" ] || rm -rf "$o"; done')
-        open(self.log, 'w').close(); self.start(script, self.tools_done)
+        script = prepare_scripts(self.nup, self.out)[0] or 'true'   # (launcher_core: the same download as the GTK window's, with its time limits)
+        open(self.log, 'w').close(); self.start(script, self.tools_done, 'pack tools', [PE])
 
     def tools_done(self, ok):
         self.logf.close()
@@ -259,11 +310,13 @@ class Window(QWidget):
     def run_pack(self):
         shutil.rmtree(self.out + '.new', ignore_errors=True); self.bar.setRange(0, 100); self.bar.setValue(1); self.step.setText('Reading the game file…')
         script = (f'NX_PACK_ENV="{PE}" exec "{self.src}/linux/tools/linux-pack.sh" "$0" -j 4 -J 6 --made-by "AppImage {SRC["commit"]}" --out "{self.out}.new"')
-        open(self.log, 'w').close(); self.start(script.replace('"$0"', shq(self.nup)), self.pack_done)
+        open(self.log, 'w').close(); self.start(script.replace('"$0"', shq(self.nup)), self.pack_done, 'prepare', [self.out + '.new', self.out + '-work'])
 
     def output(self):
+        self.last_act = time.monotonic()
         for l in bytes(self.proc.readAllStandardOutput()).decode('utf-8', 'replace').splitlines():
             self.logf.write(l + '\n')
+            if not self.bar: continue
             m = re.match(r'progress (\d+) (\d+)', l)
             if m and int(m.group(2)):
                 a, b = int(m.group(1)), int(m.group(2)); self.bar.setRange(0, 100); self.bar.setValue(5 + 90 * a // b); self.step.setText(f'Shaders: {a} of {b}')
@@ -296,12 +349,49 @@ class Window(QWidget):
         if os.environ.get('NX_LAUNCHER_YES') != '1': QMessageBox.warning(self, 'Asterwake', what + f'\n\nThe last lines of its log ({tilde(self.log)}):\n\n' + '\n'.join(tail))
 
     def stop(self):
-        if self.proc and QMessageBox.question(self, 'Asterwake', 'Stop preparing? The game keeps its current pack.') == QMessageBox.StandardButton.Yes:
-            self.proc.finished.disconnect(); pid = self.proc.processId()
-            try: os.killpg(os.getpgid(pid), signal.SIGTERM)
-            except OSError: self.proc.kill()
-            subprocess.run(['pkill', '-TERM', '-f', '[s]cripts/pack_android.py'])
-            shutil.rmtree(self.out + '.new', ignore_errors=True); self.busy = None; self.proc = None; self.refresh()
+        if self.proc and QMessageBox.question(self, 'Asterwake', 'Stop preparing? The game keeps its current pack.') == QMessageBox.StandardButton.Yes: self.stop_step()
+
+    def stop_step(self):
+        self.watchdog.stop()
+        if not self.proc: return
+        try: self.proc.finished.disconnect()
+        except TypeError: pass
+        pid = self.proc.processId(); llog(f'stopped: {getattr(self, "what", "?")} (pid {pid})')
+        try: self.logf.close()
+        except Exception: pass
+        try:
+            if os.getpgid(pid) == os.getpgrp(): raise OSError('same process group as the window')
+            os.killpg(os.getpgid(pid), signal.SIGTERM)
+        except OSError: self.proc.kill()
+        if self.updating: self.updating = False; self.proc = None; self.upd_btn.setEnabled(True); self.upd_btn.setText(f'Update to {self.update["version"]}'); return
+        subprocess.run(['pkill', '-TERM', '-f', '[s]cripts/pack_android.py'])
+        shutil.rmtree(self.out + '.new', ignore_errors=True); self.busy = None; self.proc = None; self.refresh()
+
+    # ---- updates (launcher_core.check_update: the newest release of the fork this AppImage comes from), checked in the background at each start
+    def update_found(self, u):
+        self.update = u; self.upd_btn.setText(f'Update to {u["version"]}'); self.upd_btn.show()
+
+    def offer_update(self):
+        u = self.update
+        if not u: return
+        if self.proc: QMessageBox.information(self, 'Asterwake', 'Wait until preparing ends.'); return
+        notes = u['notes'][:600] + ('…' if len(u['notes']) > 600 else '')
+        if not can_self_update(): QMessageBox.information(self, 'Asterwake', f'Asterwake {u["version"]} is out.\n\n{notes}\n\nDownload it from {u["page"]}'); return
+        if not yes(self, f'Asterwake {u["version"]} is out (this is {SRC.get("release")}).\n\n{notes}\n\nDownload it now? It replaces {tilde(SELF)}; '
+                         'your games, packs, saves and settings are kept.'): return
+        self.updating = True; self.upd_btn.setEnabled(False); self.upd_btn.setText('Downloading the update…')
+        self.log = os.path.join(PE, 'update.log'); os.makedirs(PE, exist_ok=True); open(self.log, 'w').close()
+        self.start(update_script(u), self.update_done, 'update ' + u['tag'], [SELF + '.new'])
+
+    def update_done(self, ok):
+        self.logf.close(); self.updating = False; self.proc = None
+        if not ok:
+            self.upd_btn.setEnabled(True); self.upd_btn.setText(f'Update to {self.update["version"]}')
+            tail = open(self.log, errors='replace').read().splitlines()[-6:]
+            QMessageBox.warning(self, 'Asterwake', 'The update was not installed.\n\n' + '\n'.join(tail)); return
+        self.upd_btn.hide(); print(f'updated: {self.update["tag"]}', flush=True)
+        if yes(self, f'Asterwake {self.update["version"]} is installed. Start it now?'):
+            subprocess.Popen([SELF], start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); QTimer.singleShot(400, QApplication.quit)
 
     def closeEvent(self, ev):
         if self.proc and QMessageBox.question(self, 'Asterwake', 'A game is being prepared. Close anyway? Preparing stops.') != QMessageBox.StandardButton.Yes:

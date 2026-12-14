@@ -29,6 +29,340 @@ def run_fixture(code, *sources, args=((),)):
 
 
 class ReplayTextures(unittest.TestCase):
+    def test_atlas_feedback(self):
+        code = r"""
+#include <assert.h>
+#include "vka_poolslot.h"
+#include <stdatomic.h>
+static _Atomic uint32_t versions[4], *g_tver = versions;
+enum { PFB_RING = 2 };
+static vkps g_sv[1];
+static struct { unsigned n; } g_pfb_r[PFB_RING];
+static uint64_t now_ns(void) { return 20; }
+"""
+        code += section("enum { AO_POOL,", "static void atlas_start(")
+        code += section("// DM_VK_ATLAS_OBSERVE.", "static void atlas_event(")
+        code += section("static uint32_t atlas_ver(", "static void atlas_at(")
+        run_fixture(code + r"""
+int main(void) {
+    atlas_image a[] = {{.serial=11}, {.serial=22}};
+    g_ao.im = a; g_ao.n = 2; g_ao.start = 10; g_ao.end = 40;
+    uint32_t bits = 1u << 3;
+    g_pfb_r[0].n = g_pfb_r[1].n = sizeof bits;
+    atlas_watch(3);
+    vkps_put(g_sv, 3, &a[0], 11, NULL);
+    atlas_feedback(0, &bits);  // pre-load copy
+    assert(!a[0].first);
+    atlas_capture(1);
+    g_tver[3]++;
+    vkps_put(g_sv, 3, &a[1], 22, NULL);  // ID reused before readback
+    atlas_feedback(1, &bits);
+    assert(a[0].count[AO_POOL] == 1 && a[0].read == 20 && a[0].first == 20);
+    assert(!a[1].read && !a[1].first && g_ao.changed == 1);
+    atlas_note(a + 1, AO_DIRECT, 40);
+    assert(!a[1].first);
+    vkps_free(g_sv);
+    free(g_ao.slot);
+}
+""")
+
+    def test_load_drain(self):
+        code = r"""
+#include <assert.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "vka_texlimit.h"
+#define MB (1ull << 20)
+#define VK_MAX_MEMORY_TYPES 32
+typedef int VkCommandBuffer;
+typedef struct { void *blk; int z; } mem;
+typedef struct { mem m; int gpu_owned, nkids, refs, smap_n, is_video, holds;
+                 uint64_t pfb_frame, last_frame, last_fence, bytes; } vka_img;
+typedef struct { uint32_t runs, type; uint64_t used, room; int spare; } vka_imem_blkinfo;
+static vktl_load g_img_load;
+static _Atomic uint64_t g_stage_until;
+static uint64_t g_load_end_ns, now = 1, fence = 9, done = 7, g_img_bytes, g_img_evict_b, g_img_evict_n;
+static int g_slots_incomplete, g_nlive = 2, moves, fit, switch_on = 1;
+static _Atomic int g_tgen;
+static vka_img *g_live[10];
+static int attempts;
+static struct { int cap, drain_freed; } g_img_saver;
+static int strong;
+#define VKA_ENV(k, d) (!strcmp(k, "DM_VK_RAM_SAVER") ? strong : strcmp(k, "DM_VK_IMG_LOAD_DRAIN") ? (d) : switch_on)
+#define now_ns() now
+#define vka_rp_prep_fence() fence
+#define vka_done() done
+static uint64_t vka_imem_returns(uint64_t *p, uint64_t *i) { if (p) *p = 0; if (i) *i = 0; return 0; }
+static uint64_t slack_bytes = 16*MB, used = 5*MB;
+#define vka_imem_slack() slack_bytes
+#define vka_imem_blk_info(m, b) (*(b) = (vka_imem_blkinfo){2, 0, used, 8*MB-used})
+#define vka_imem_avoid(...) abort()
+#define img_keep_frames_env() 300
+#define dm_movie_playing() 0
+#define img_movable(im) (!(im)->holds)
+#define img_unmovable(im) 0
+#define MV_NWHY 1
+static const char *g_mv_why[] = {"held"};
+#define load_reserve(e, n, dst, budget, stats, idle) (++attempts, assert((n) == 2), (dst)[0] = (e)[0].im, (dst)[1] = (e)[1].im, fit)
+#define img_move(im, cb, dst) (assert((im) == (dst)), ++moves)
+#define img_evict_(...) abort()
+#define redirty_id(...) abort()
+#define redirty_ids(...) abort()
+#define prune_ids_gather(...) 0
+#define vka_barrier(cb) assert(moves % 2 == 0)
+#define VLOGQ(...) ((void)0)
+"""
+        code += section("typedef struct { vka_img *im; uint64_t last;", "} prune_ent;") + "} prune_ent;\n"
+        code += section("typedef struct { uint32_t k, id; } rd_pair;", "static int rdp_cmp")
+        code += section("typedef struct { const void *blk; vka_img *im;", "// Whether an image may")
+        code += section("static void stage_update(", "static vktl_load g_img_load;")
+        code += section("static int load_drain_tick(", "static void vka_tex_prune_locked(void) {")
+        code += r"""
+int main(void) {
+    // One cold CPU and one GPU image, in a more than half full block below the normal cap.
+    vka_img a = {.m.blk=&a, .bytes=2*MB, .last_frame=1}, b = {.m.blk=&a, .bytes=3*MB, .gpu_owned=1};
+    g_live[0] = &a; g_live[1] = &b;
+    strong = 2;
+    vktl_load next = {.frame = 400, .made = 8*MB};
+    stage_update(&next, 23*MB, now); assert(!vka_load_staging());
+    stage_update(&next, 24*MB, now); assert(vka_load_staging() && !next.on);
+    next.frame = 0; stage_update(&next, 24*MB, now);
+    now += 2000000000; assert(vka_load_staging());
+    next.frame = 480; stage_update(&next, 40*MB, now);
+    now += 2000000000; assert(vka_load_staging());
+    strong = 0; assert(!vka_load_staging());
+    g_img_load.on = 1;
+    switch_on = 0; img_drain_blocks(500, 1); assert(!g_load_drain.start);
+    switch_on = 1; fit = 1; img_drain_blocks(501, 1); assert(g_load_drain.start && !moves);
+    fence = 8; img_drain_blocks(502, 1); assert(!moves);  // 9 already started
+    done = 9; fence = 10; fit = 0; img_drain_blocks(503, 1); assert(!moves);
+    fit = 1; img_drain_blocks(506, 1); assert(moves == 2 && g_tgen == 1);
+    g_img_load.on = 0; g_load_end_ns = now; stage_update(&g_img_load, 0, now); now += 2000000000;
+    img_drain_blocks(507, 1); assert(g_load_drain.start && moves == 2 && g_stage_until > now);
+    img_drain_blocks(509, 1); assert(moves == 4 && g_load_drain.copied == 10*MB);
+    now += 1000000000; stage_update(&g_img_load, 0, now); img_drain_blocks(512, 1); assert(!g_load_drain.start && moves == 4 && !g_stage_until);
+    strong = 2; slack_bytes = 96*MB;
+    img_drain_blocks(600, 1); assert(moves == 4);   // oversized source
+    used = MB; g_live[0]->bytes = g_live[1]->bytes = MB/2;
+    g_img_load.frame = 605; img_drain_blocks(660, 1); assert(moves == 4);   // pending load
+    g_img_load.frame = 0; g_slots_incomplete = 1;
+    img_drain_blocks(720, 1); assert(moves == 4);
+    g_slots_incomplete = 0; img_drain_blocks(780, 1); assert(moves == 6 && !g_load_drain.copied);
+    img_drain_blocks(781, 1); assert(moves == 6);
+    // Even two blocks that would fit together in the copy budget take two passes.
+    used = MB / 2; a.bytes = b.bytes = MB / 4;
+    vka_img c = a, d = b; c.m.blk = d.m.blk = &c;
+    g_live[2] = &c; g_live[3] = &d; g_nlive = 4;
+    img_drain_blocks(840, 1); assert(moves == 8);
+    vka_img extra[6];
+    for (int i = 0; i < 6; i++) {
+        extra[i] = a; extra[i].m.blk = &extra[i & ~1]; g_live[i + 4] = &extra[i];
+    }
+    g_nlive = 10; attempts = fit = 0;
+    img_drain_blocks(900, 1); assert(moves == 8 && attempts == 4);
+}
+"""
+        run_fixture(code)
+
+    def test_load_block_fit(self):
+        vk = DM / "gfx/vk_android"
+        mem = (vk / "vka_imgmem.c").read_text()
+        def part(first, end):
+            start = mem.index(first)
+            return mem[start:mem.index(end, start)]
+        code = r"""
+#include <assert.h>
+#include <pthread.h>
+#include <vulkan/vulkan_core.h>
+#include "vka_extents.h"
+#include "vka_imgspare.h"
+#include "vka_zshare.h"
+static int saver = 2;
+#define VKA_ENV(k,d) (!strcmp(k, "DM_VK_RAM_SAVER") ? saver : (d))
+#define VRED_ONCE(...) abort()
+#define dedicated_free(m) abort()
+static vkz_tab Z;
+static struct { VkDevice dev; VkPhysicalDeviceProperties props; } V;
+static void release(VkDevice dev, VkDeviceMemory dm, void *a) {}
+static struct { typeof(&release) vkFreeMemory; } vk = {release};
+"""
+        code += next(line for line in (vk / "vka.h").read_text().splitlines() if "} vka_imem;" in line) + "\n"
+        code += next(line for line in (vk / "vka.h").read_text().splitlines() if "VKA_PACK_IDLE" in line) + "\n"
+        code += part("#define UNIT", "// Allocations made")
+        code += part("static int take(", "// Recheck the driver")
+        code += part("static void block_release(", "// For the stats line:")
+        code += r"""
+static iblock *block(void) {
+    iblock *b = calloc(1, sizeof *b);
+    b->dm = (VkDeviceMemory)b; b->next = g_blocks[0]; g_blocks[0] = b; S.blocks++;
+    assert(vke_init(&b->free, 16)); return b;
+}
+static vka_imem run(iblock *b, int n, int align) {
+    VkMemoryRequirements mr = {.size = n * UNIT}; vka_imem m = {0};
+    assert(take(b, 0, n, align, &mr, &m)); return m;
+}
+int main(void) {
+    V.props.limits.maxMemoryAllocationCount = UINT32_MAX;
+    assert(BLOCK == 4ull << 20);
+    saver = 0;
+    assert(BLOCK == 4ull << 20);   // a live change must leave the existing unit counts alone
+    iblock edge = {0};
+    assert(vke_init(&edge.free, BLOCK / UNIT));
+    vka_imem body = run(&edge, BLOCK / UNIT - 16, 16);
+    vka_imem tail = run(&edge, 16, 16), over;
+    assert(tail.off + tail.size == BLOCK && tail.off % 4096 == 0);
+    assert(!take(&edge, 0, 1, 1, &(VkMemoryRequirements){.size = UNIT}, &over));
+    assert(!give_run(&body) && !give_run(&tail) && vke_empty(&edge.free) && !S.runs);
+    vke_fini(&edge.free);
+    iblock *a = block(), *b = block();
+    vka_imem x = run(a, 4, 1), y = run(a, 2, 4), dst[2] = {0};
+    vka_imem p = run(b, 6, 1), q = run(b, 1, 1), r = run(b, 2, 1);
+    const vka_imem *src[] = {&x, &y};
+    // Seven free units, six needed, but alignment pushes the second past the end.
+    assert(!vka_imem_plan(src, dst, 2));
+    assert(!a->draining && b->free.used == 9 && S.runs == 5 && S.req_bytes == 15 * UNIT);
+    assert(vka_imem_plan(src, dst, 2) == -1);
+    vka_imem_free(&r);
+    assert(vka_imem_plan(src, dst, 2) == 1 && dst[1].off == 12 * UNIT);
+    vka_imem_finish(&x, dst, 2, 0);  // e.g. failed view creation
+    assert(!a->draining && b->free.used == 7 && vka_imem_plan(src, dst, 2) == -1);
+    vka_imem_free(&q);
+    assert(vka_imem_plan(src, dst, 2) == 1);
+    vka_imem_finish(&x, dst, 2, 1);
+    vka_imem_free(&x); assert(avoided(a));
+    vka_imem_free(&y); assert(!avoided(a) && S.blocks == 2);
+    VkMemoryRequirements mr = {.size = 5 * UNIT};
+    assert(place(NULL, 0, 0, 5, 1, &mr, &x) && x.blk == a);
+    vka_imem_free(&x); vka_imem_free(&p); vka_imem_free(&dst[0]); vka_imem_free(&dst[1]);
+    assert(S.blocks == 1 && S.freed == 1 && !S.runs);
+    assert(S.returned == 4ull << 20);
+    block_release(a);
+}
+"""
+        run_fixture(code)
+
+    def test_upload_batch_claims(self):
+        code = r"""
+#include <assert.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdint.h>
+#include <sys/resource.h>
+#include <unistd.h>
+typedef int nvn_texdesc;
+#define VKA_ENV(name, def) (def)
+#define vka_fp_host(name) ((void)0)
+#define pthread_setname_np(...) ((void)0)
+#define now_ns() 0
+#define touch_active() 0
+#define getrusage(...) (-1)
+static _Atomic uint64_t g_ra_helper_maj, g_ra_helper_min;
+static _Atomic int visits[8];
+#define nvn_deswizzle_rows(d, lv, ly, src, dst, pitch, y0, y1) (atomic_fetch_add(&visits[y0], 1), 0)
+"""
+        code += section("typedef struct { const nvn_texdesc *d; const uint8_t *src;", "static int upload_mt(")
+        code += r"""
+int main(void) {
+    alarm(10);  // A missed completion wakeup must fail the test.
+    up_part parts[8] = {0};
+    for (unsigned i = 0; i < 8; i++) parts[i].y0 = i;
+    for (int batch = 0; batch < 4000; batch++) {
+        unsigned n = batch & 1 ? 2 : 8;
+        int fail;
+        assert(up_parallel(&parts[8 - n], n, &fail) && !fail);
+        for (unsigned i = 0; i < 8; i++) assert(atomic_exchange(&visits[i], 0) == (i >= 8 - n));
+    }
+}
+"""
+        run_fixture(code)
+
+    def test_strong_parked_map(self):
+        code = r"""
+#include <assert.h>
+#include "vka_texlimit.h"
+typedef struct { uint64_t size; } layout;
+typedef struct { uint64_t *mem; layout L; } vka_img;
+static struct park_ent { vka_img *im; uint64_t frame, stamp, sample; int keep, prot, sampled; } g_park[1];
+static int g_npark = 1, dirty, tracked = 1, unmapped;
+#define nvn_dirty_since(mem, size, stamp) (dirty)
+#define nvn_dirty_span(mem, size) (tracked)
+#define dm_guest_read_mapped(dst, addr, size) (*(dst) = *(uint64_t *)(addr), unmapped)
+"""
+        code += section("static int park_once_stale(", "static void park_expire(")
+        code += r"""
+int main(void) {
+    uint64_t slot = 0;
+    vka_img im = {&slot, {8}};
+    g_park[0] = (struct park_ent){&im, 5, 7, 1, 2, 1, 1};
+    dirty = 1;
+    assert(!park_once_stale(&im, 100, 30));  // neighbouring write, zero slot
+    slot = 1;
+    assert(!park_once_stale(&im, 100, 30));  // unchanged pre-existing data on a dirty page
+    slot = 2;
+    tracked = 0;
+    assert(!park_once_stale(&im, 100, 30));
+    tracked = 1; unmapped = 1;
+    assert(!park_once_stale(&im, 100, 30));
+    unmapped = 0;
+    assert(park_once_stale(&im, 100, 30));
+    assert(!park_once_stale(&im, 100, 120));  // live increase to the ordinary window
+    dirty = 0;
+    assert(!park_once_stale(&im, 100, 30));  // old bytes
+    dirty = 1;
+    g_park[0].keep = 1;
+    assert(!park_once_stale(&im, 100, 30));  // read after drawing
+    g_park[0].keep = 0;
+    assert(!park_once_stale(&im, 100, 30));
+}
+"""
+        run_fixture(code)
+
+    def test_gpu_prune_regret(self):
+        code = r"""
+#include <assert.h>
+#include <stdatomic.h>
+#include "vka_texlimit.h"
+typedef struct vka_img {
+    struct vka_img *par;
+    const void *mem;
+    struct { unsigned width, height, format; } d;
+    uint64_t first_fence, wr_frame, gpu_first, gpu_until;
+    unsigned gpu_again, gpu_pfb;
+    _Atomic uint8_t gpu_history;
+} vka_img;
+#define VRED(...) ((void)0)
+#define vka_frame() 42
+#define vka_rp_fence() 100
+PRODUCTION
+int main(void) {
+    vka_img im = {.mem=&im, .d={8, 8, 10}, .first_fence=95};
+    uint64_t key = vktl_gone_key(im.mem, 8, 8, 10);
+    gpu_gone(&im, 10, GPU_LOAD);
+    im.gpu_again = gpu_take(key, 40, 1);
+    assert(im.gpu_again == GPU_LOAD && !gpu_take(key, 40, 1));
+    im.wr_frame = 42;  // bound only
+    vka_img_read(&im);
+    vka_img_read(&im);
+    assert(g_gpu_regret == 1 && im.gpu_history && !im.gpu_again);
+    gpu_gone(&im, 41, GPU_GATE);
+    im.gpu_again = gpu_take(key, 42, 1);
+    assert(im.gpu_again == GPU_GATE);
+    vka_img_drawn(&im);
+    vka_img_read(&im);
+    gpu_read(&im, 39, 94);  // before this incarnation
+    gpu_read(&im, 42, 100);
+    assert(!im.gpu_again && g_gpu_regret == 1 && im.gpu_history);
+    gpu_read(&im, 41, 98);  // feedback delayed past the redraw
+    gpu_read(&im, 41, 98);
+    assert(g_gpu_regret == 2 && g_gpu_evicted[GPU_GATE] == 1 && g_gpu_evicted[GPU_LOAD] == 1);
+    gpu_gone(&im, 44, GPU_GATE);
+    assert(!gpu_take(key, 45, 0) && !gpu_take(key, 46, 1));
+}
+"""
+        run_fixture(code.replace("PRODUCTION", section("enum { GPU_LOAD =", "static uint64_t g_sup_keep")))
+
     def test_sampler_startup_policy(self):
         code = r"""
 #include <assert.h>
@@ -161,7 +495,7 @@ uint32_t *vka_shlib_spirv(const vka_shlib *l, const dmsh_vk_module *m, size_t *b
 #define vka_tbuf_image_view_format(...) VK_NULL_HANDLE
 #define vka_tbuf_image_view(...) VK_NULL_HANDLE
 #define vka_tex_sampled_view_rec(t,cb,dim,f) (*(f)=(VkFormat)(t),(VkImageView)(uintptr_t)1)
-#define vka_tex_id_view_rec(...) ((VkImageView)(uintptr_t)1)
+#define binding_view(...) ((VkImageView)(uintptr_t)1)
 #define vka_tex_id_target(t) 0
 #define vka_tex_id_can_cube(t) 0
 #define vka_tex_id_desc(...) ((void)0)
@@ -305,6 +639,8 @@ static int g_nsreg, g_nsres;
 #define VKA_ENV(k,d) vka_direct_pools
 #define idlog_id(id) 0
 #define idlog_watch(s) ((void)0)
+#define vka_atlas_on() 0
+#define atlas_event(...) ((void)0)
 #define VLOG(...) ((void)0)
 #define VRED_ONCE(...) ((void)0)
 """
@@ -370,6 +706,15 @@ int main(void) {
 }
 """
         run_fixture(code, DM / "gfx/vk_android/vka_bind.c")
+
+
+    def test_keep_windows_follow_out_of_ram(self):   # VKA_ENV keeps a call site's first value until a live env line, so a default that follows g_img_tight never changed (e8v, 484)
+        import re
+        nest = r'[^()]*(?:\([^()]*(?:\([^()]*\)[^()]*)*\)[^()]*)*'
+        for key, default in re.findall(r'VKA_ENVF?\("([A-Z0-9_]+)",\s*(' + nest + r')\)', TEX):
+            self.assertNotIn("g_img_tight", default, key)
+        for key in ("DM_VK_IMG_KEEP_FRAMES", "DM_VK_RAM_SAVER_KEEP_FRAMES"):
+            self.assertIn('vklr_keep_window(VKA_ENVF("%s", NAN)' % key, TEX)
 
 
 if __name__ == "__main__":

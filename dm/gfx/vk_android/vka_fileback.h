@@ -24,6 +24,7 @@
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+#include "vka_fbcopy.h"
 #ifndef FALLOC_FL_KEEP_SIZE
 #define FALLOC_FL_KEEP_SIZE 0x01
 #endif
@@ -38,7 +39,6 @@
 #define SEEK_HOLE 4
 #endif
 
-enum { VKFB_PG = 4096 };
 typedef struct { uintptr_t lo, hi; } vkfb_run;   // a readable run of the range
 
 // An unlinked file in dir: O_TMPFILE, else a named one unlinked at once. -1 with *err set when neither works
@@ -176,8 +176,7 @@ static inline int vkfb_cut(vkfb_tab *t, uintptr_t lo, uintptr_t hi, vkfb_piece *
 }
 // A copy of n bytes from s to d is about to overwrite what d holds: its whole pages that are the file's and not in memory are made unwritten, so the copy's faults read nothing.
 // [d, d + n) is inside the piece p. Runs under VKFB_FRESH_RUN pages are left alone (the call costs more than their read). Returns the bytes unwritten
-enum { VKFB_FRESH_RUN = 4 };
-static inline uint64_t vkfb_fresh(int fd, const vkfb_piece *p, uintptr_t d, uintptr_t s, size_t n) {
+static inline uint64_t vkfb_fresh(int fd, const vkfb_piece *p, uintptr_t d, uintptr_t s, size_t n, size_t *skipped) {
     uintptr_t a = (d + VKFB_PG - 1) & ~(uintptr_t)(VKFB_PG - 1), e = (d + n) & ~(uintptr_t)(VKFB_PG - 1); uint64_t done = 0;
     if (a < p->lo) a = p->lo;
     if (e > p->hi) e = p->hi;
@@ -188,7 +187,7 @@ static inline uint64_t vkfb_fresh(int fd, const vkfb_piece *p, uintptr_t d, uint
         if (mincore((void *)a, k * VKFB_PG, v)) return done;
         for (size_t i = 0; i < k;) {
             size_t j = i; while (j < k && !(v[j] & 1)) j++;
-            if (j - i >= VKFB_FRESH_RUN && !vkfb_unwrite(fd, p->off + (a - p->lo) + i * VKFB_PG, (j - i) * VKFB_PG)) done += (j - i) * VKFB_PG;
+            if (!vkfb_short_run(j - i, skipped) && !vkfb_unwrite(fd, p->off + (a - p->lo) + i * VKFB_PG, (j - i) * VKFB_PG)) done += (j - i) * VKFB_PG;
             i = j + 1;
         }
         a += k * VKFB_PG;

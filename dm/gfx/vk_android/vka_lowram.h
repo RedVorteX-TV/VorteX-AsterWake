@@ -6,6 +6,7 @@
 // (dm/host/tests/t_android_lowram.c) checks it
 #ifndef VKA_LOWRAM_H
 #define VKA_LOWRAM_H
+#include <math.h>
 #include <stdint.h>
 #include "vka_texlimit.h"
 
@@ -26,12 +27,9 @@ static inline int vklr_own_pages(int sw, int saver, uint64_t mem_total) {
 }
 // RAM saver: Strong (DM_VK_RAM_SAVER=2; Game settings > RAM saver, the default on a phone of 8 GB or less). The level alone decides, not the device. On top of level 1:
 // soft textures on with two levels left out (vka_tex.c soft_on, soft_levels), pools from VKLR_STRONG_PLACE_PART_MB placed by parts, the prewarm pick at
-// VKLR_STRONG_PREWARM_PCT of sessions (heavy and mesh recipes stay: vka_pw_saver_keep), and in Ocarina of Time the foliage and model detail distances below unless the player
-// set them (host/main.c strong_apply). The render resolution is never lowered
+// VKLR_STRONG_PREWARM_PCT of sessions (heavy and mesh recipes stay: vka_pw_saver_keep). Resolution and view distances stay as set by the player.
 #define VKLR_STRONG_PLACE_PART_MB 64
 #define VKLR_STRONG_PREWARM_PCT 40
-#define VKLR_STRONG_OOT_FOLIAGE_DISTANCE "35"   // DM_OOT_FOLIAGE_DISTANCE, percent (Short)
-#define VKLR_STRONG_OOT_LOD_SCALE "0.5"         // DM_OOT_LOD_SCALE (Nearer)
 static inline int vklr_strong(int saver) { return saver >= 2; }
 // Strong's area loads (8 GB imitation, 2026-12-11: closed by Android while a load made 470 MiB of render targets in one frame beside the last area's images).
 // A loading screen runs some 240 frames in a few seconds, so the 300-frame keep window held the whole old area and the limit rose to it: the window is
@@ -46,6 +44,9 @@ static inline int vklr_strong(int saver) { return saver >= 2; }
 #define VKLR_STRONG_TIGHT_OFF (700 * VKTL_MIB)
 static inline int vklr_tight(int saver, int was, uint64_t avail) { return vklr_strong(saver) && avail && avail < (was ? VKLR_STRONG_TIGHT_OFF : VKLR_STRONG_TIGHT_ON); }
 static inline int vklr_keep_frames(int saver, int tight, int frames) { int k = tight ? VKLR_STRONG_TIGHT_FRAMES : VKLR_STRONG_KEEP_FRAMES; return vklr_strong(saver) && frames > k ? k : frames; }
+// A keep-window switch read with VKS_AT_USE (NAN when unset): the window follows the out-of-RAM state as it changes. VKA_ENV keeps a call site's value until the next
+// live "env" line, so a default that follows g_img_tight cannot go through it: until 484 the first read's 60 frames stayed when Strong ran out of RAM (e8v, 2026-12-11)
+static inline int vklr_keep_window(double env, int saver, int tight, int frames) { return isnan(env) ? vklr_keep_frames(saver, tight, frames) : (int)env; }
 static inline uint64_t vklr_room(int saver, uint64_t new_bytes) { return vklr_strong(saver) && new_bytes >= VKLR_STRONG_ROOM_MIN ? new_bytes : 0; }
 static inline uint64_t vklr_room_target(uint64_t total, uint64_t room, uint64_t ws) { uint64_t t = total > room ? total - room : 0; return t > ws ? t : ws; }
 // A shadow map of VKLR_STRONG_HALF_MIN texels a side or more is made at half its width and height (Ocarina of Time's 12288x12288, 299 MiB made in one frame of an area load,

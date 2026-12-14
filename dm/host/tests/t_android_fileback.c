@@ -163,13 +163,14 @@ int main(void) {
         vkfb_drop(f2, (uint64_t)off2, w, 0, 16 * PG);
         unsigned char in[16]; int out = !mincore(w, 16 * PG, in); for (int i = 0; i < 16; i++) out &= !(in[i] & 1);
         vkfb_piece pc = {(uintptr_t)w, (uintptr_t)w + 16 * PG, (uint64_t)off2};
-        uint64_t f = vkfb_fresh(f2, &pc, (uintptr_t)w + PG + 100, 0, 8 * PG);
+        size_t skipped = 0;
+        uint64_t f = vkfb_fresh(f2, &pc, (uintptr_t)w + PG + 100, 0, 8 * PG, &skipped);
         if (out && f) {   // (a file system that keeps the pages or has no ZERO_RANGE: nothing to check)
             CHECK(f == 7 * PG, "the whole pages of the copy: %llu", (unsigned long long)f);
             CHECK(w[2 * PG] == 0 && w[9 * PG - 1] == 0, "unwritten");
             CHECK(w[PG + 99] == 0x5c && w[2 * PG - 1] == 0x5c && w[9 * PG] == 0x5c && w[0] == 0x5c, "the rest kept");
         }
-        CHECK(!vkfb_fresh(f2, &pc, (uintptr_t)w + PG, (uintptr_t)w + 2 * PG, 8 * PG), "an overlapping copy is left alone");
+        CHECK(!vkfb_fresh(f2, &pc, (uintptr_t)w + PG, (uintptr_t)w + 2 * PG, 8 * PG, &skipped), "an overlapping copy is left alone");
         munmap(w, 16 * PG); close(f2);
     }
     // the table's cut: an edge, the middle, a cut over two pieces, the whole

@@ -12,6 +12,8 @@ static int fails;
 static void strong_checks(void) {   // RAM saver: Strong is the level alone (DM_VK_RAM_SAVER=2); 1 and 0 keep what they had
     CHECK(!vklr_strong(0) && !vklr_strong(1) && vklr_strong(2) && vklr_strong(3), "Strong is level 2 or more");
     CHECK(vklr_keep_frames(1, 0, 300) == 300 && vklr_keep_frames(2, 0, 300) == VKLR_STRONG_KEEP_FRAMES && vklr_keep_frames(2, 0, 30) == 30 && vklr_keep_frames(2, 1, 300) == VKLR_STRONG_TIGHT_FRAMES && vklr_tight(2, 0, 300 * VKTL_MIB) && vklr_tight(2, 1, 600 * VKTL_MIB) && !vklr_tight(2, 0, 600 * VKTL_MIB) && !vklr_tight(1, 0, 1) && !vklr_tight(2, 0, 0), "Strong: a shorter keep window, never a longer one");
+    CHECK(vklr_keep_window(NAN, 2, 0, 300) == VKLR_STRONG_KEEP_FRAMES && vklr_keep_window(NAN, 2, 1, 300) == VKLR_STRONG_TIGHT_FRAMES && vklr_keep_window(NAN, 1, 1, 300) == 300 &&
+          vklr_keep_window(90, 2, 1, 300) == 90, "an unset keep window follows the out-of-RAM state each read; a set one stays");
     CHECK(!vklr_room(1, 299 * VKTL_MIB) && !vklr_room(2, 8 * VKTL_MIB) && vklr_room(2, 299 * VKTL_MIB) == 299 * VKTL_MIB, "room is made on Strong for large images only");
     CHECK(vklr_room_target(1367 * VKTL_MIB, 299 * VKTL_MIB, 131 * VKTL_MIB) == 1068 * VKTL_MIB && vklr_room_target(400 * VKTL_MIB, 299 * VKTL_MIB, 131 * VKTL_MIB) == 131 * VKTL_MIB &&
           vklr_room_target(100 * VKTL_MIB, 299 * VKTL_MIB, 0) == 0, "the image's size comes out of the cache, never out of the working set");

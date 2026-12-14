@@ -437,15 +437,18 @@ int main(void) {
 
     def test_refused_module_skips_driver_compile(self):
         pso = (VK / 'vka_pso.c').read_text()
-        make = section(pso, 'static VkPipeline graphics_from_cache(', '// A speculative build over the maps')
+        make = section(pso, 'static pthread_rwlock_t g_pc_access', 'static vka_save_queue g_save_queue')
+        make += section(pso, 'static VkPipeline graphics_from_cache(', '// A speculative build over the maps')
         test = r"""
 #include <assert.h>
 #include <stdlib.h>
-enum { VK_SUCCESS=0, VKA_NSTAGE=8 };
+#include <pthread.h>
+enum { VK_SUCCESS=0, VKA_NSTAGE=8, VK_DRIVER_ID_MESA_TURNIP=18 };
+typedef int VkResult;
 typedef void *VkPipeline;
 typedef int VkPipelineCache, VkPipelineCreateFlags, vka_shader, vka_layout, vka_gkey;
 #define VK_NULL_HANDLE NULL
-typedef struct { unsigned flags; } info;
+typedef struct { unsigned flags; } info, VkGraphicsPipelineCreateInfo;
 typedef struct { info ci; } pstate;
 static int bad, calls;
 static int vka_shader_trial_bad(void) { return bad; }
@@ -453,16 +456,24 @@ static int pstate_fill(pstate *p, vka_shader *const *s, const vka_layout *l, con
     (void)p; (void)s; (void)l; bad = *k; return 1;
 }
 static void pstate_free(pstate *p) { free(p); }
-static struct { int dev; } V;
+static struct { int dev, driver_id, pc_merge; } V;
+static VkPipelineCache g_pc = 1;
+static pthread_rwlock_t g_pc_access;
 static int create(int d, int c, int n, const info *i, void *a, VkPipeline *p) {
-    (void)d; (void)c; (void)n; (void)i; (void)a; calls++; *p = &calls; return VK_SUCCESS;
+    (void)d; (void)c; (void)n; (void)i; (void)a;
+    assert(pthread_rwlock_trywrlock(&g_pc_access) != 0);   // merge excluded inside the driver
+    calls++; *p = &calls; return VK_SUCCESS;
 }
 static struct { int (*vkCreateGraphicsPipelines)(int, int, int, const info *, void *, VkPipeline *); } vk = {create};
 MAKE
 int main(void) {
     vka_gkey refused = 1, valid = 0;
     assert(!graphics_from_cache(0, 0, NULL, NULL, &refused) && calls == 0);
-    assert(graphics_from_cache(0, 0, NULL, NULL, &valid) && calls == 1);
+    V.driver_id = VK_DRIVER_ID_MESA_TURNIP;
+    assert(pc_host_sync() && graphics_from_cache(1, 0, NULL, NULL, &valid) && calls == 1);
+    assert(!pthread_rwlock_trywrlock(&g_pc_access));   // merge admitted after the call
+    pthread_rwlock_unlock(&g_pc_access);
+    V.pc_merge = 1; assert(!pc_host_sync());
 }
 """
         with tempfile.TemporaryDirectory() as td:
@@ -666,6 +677,8 @@ int main(int argc, char **argv) {
         self.assertIn('hold_compute();   // (the library', pso)
         fixture = hold_fixture() + r"""
 int dm_guest_suspended(void) { return 0; }
+#undef VLOGQ
+#define VLOGQ(tag, ...) printf(__VA_ARGS__), printf("\n")
 #include <stdlib.h>
 typedef struct vka_shader { uint64_t key; } vka_shader;
 enum { VKA_NSTAGE = 8, DMSH_VK_STAGE_CS = 5 };
@@ -678,24 +691,30 @@ static struct { const dmsh_vk_header *h; const dmsh_vk_entry *ent; } g_lib = {&H
 static int g_lib_empty, accepted_now = 1, checkpoint_ok = 1, fail_key, stop_key, built;
 static int lib_ready(void) { return 1; }
 static uint64_t vka_compute_cache_id(int *a) { *a = accepted_now; return 0x1234567890abcdefull; }
-static int vka_pso_checkpoint(void) { if (checkpoint_ok) accepted_now = 1; return checkpoint_ok; }
+static int stop_save;
+static int vka_pso_checkpoint(void) {
+    if (stop_save) prep_end("the player skipped the rest");
+    if (checkpoint_ok) accepted_now = 1;
+    return checkpoint_ok;
+}
 static int vka_cache_replace(const char *path, const void *b, size_t n) { FILE *f = fopen(path, "w"); if (!f) return 0; fwrite(b, 1, n, f); fclose(f); return 1; }
 static vka_shader shaders[8];
 static vka_shader *vka_shader_by_key(uint64_t k) { shaders[k].key = k; return &shaders[k]; }
 static int vka_layout_of(vka_shader *const sh[VKA_NSTAGE], int compute, vka_layout *out) { (void)sh; (void)compute; out->set = 1; return 1; }
 static int vka_is_ndve_key(uint64_t k) { return k == 4; }   // one this renderer never makes
-static int gate_heavy(const vka_shader *a, const vka_shader *b) { (void)a; (void)b; return 0; }
 static void vka_pso_save(int force) { (void)force; }
 static unsigned g_pw_load_n;
 static int g_pred_on, planned, g_prep_guard = 1, g_prep_floor = 1024;
-static int low_mem, interrupted;
+static int low_mem, interrupted, floor_stop, reuse;
+static _Atomic int g_prep_low;
 static uint64_t mem_avail_mb(void) { return low_mem ? 512 : 4096; }
-static int prep_low_memory(uint64_t mb) { return mb < (unsigned)g_prep_floor; }
+static int prep_low_memory(uint64_t mb) { return g_prep_low = mb < (unsigned)g_prep_floor || (floor_stop && built); }
 static int unf_has(uint64_t key) { return interrupted && key == 3; }
 static uint64_t active_key;
 static void spec_begin(uint64_t key) { assert(!active_key); active_key = key; }
 static void spec_end(uint64_t key) { assert(active_key == key); active_key = 0; }
 static int pred_plan_once(void) { planned++; return 0; }
+static int use_private, mergefail, finished;
 static int vka_prepare_compute_pipeline(vka_shader *cs, const vka_layout *lay) {
     (void)lay; assert(g_gate.busy == 1 && atomic_load(&g_pred_busy) == 1);   // through the gate, as hold work
     built++;
@@ -703,9 +722,27 @@ static int vka_prepare_compute_pipeline(vka_shader *cs, const vka_layout *lay) {
     return cs->key == (uint64_t)fail_key ? -1 : 1;
 }
 """
-        fixture += section(shc, 'static int compute_cursor_save(', '\n}\n') + '\n}\n'
+        fixture += section(shc, 'static int compute_cursor_save(', '\n__attribute__')
         fixture += section(shc, "// For the boot hold's compute pass", '\n// ---------- Programs')
         fixture += section(pso, '// After the first submission decided', '\nstatic void *pw_main(')
+        fixture += r"""
+static void hc_start(void) { g_hc_private = use_private; }
+static int hc_present(uint64_t key) { return reuse && key == 3; }
+static int hc_build(unsigned i) {
+    assert(use_private && active_key == g_hc_keys[i]);
+    return vka_prepare_compute_pipeline(vka_shader_by_key(active_key), NULL);
+}
+typedef struct { void *stamp; } hc_device;
+typedef struct { int fd; } vka_cache_snapshot;
+static hc_device g_hc;
+static double hc_unmapped(void) { return 0; }
+static int hc_export(hc_device *h, vka_cache_snapshot *s) { assert(use_private && !finished); return 1; }
+static void hc_destroy(hc_device *h) { assert(!finished++ && atomic_load(&g_pred_busy)); }
+static int transferred;
+static int hc_merge(vka_cache_snapshot *s, unsigned made) { assert(finished && made); transferred = made; return !mergefail; }
+static void vka_cache_snapshot_close(vka_cache_snapshot *s) {}
+"""
+        fixture += section(pso, 'static int hc_finish(unsigned made) {', '#include "vka_prediction.inc"')
         fixture += r"""
 static const char *rec;
 static void record(const char *s) { FILE *f = fopen(rec, "w"); fputs(s, f); fclose(f); }
@@ -713,36 +750,50 @@ static int has(const char *want) { char b[128] = {0}; FILE *f = fopen(rec, "r");
 int main(int argc, char **argv) {
     assert(argc == 3); rec = argv[2];
     const char *mode = argv[1];
-    uint64_t *k = NULL;
+    uint64_t *k = NULL; unsigned resume, skipped;
     if (!strcmp(mode, "list")) {
-        assert(!vka_compute_pass_list(&k));                            // no record asked for: nothing
+        assert(!vka_compute_pass_list(&k, &resume, &skipped));                            // no record asked for: nothing
         setenv("DM_VK_IMPORT_PROGRESS", rec, 1);
-        assert(vka_compute_pass_list(&k) == 4 && k[0] == 1 && k[1] == 3 && k[2] == 4 && k[3] == 6); free(k);   // none yet: the library's compute entries in order
-        record("1 1234567890abcdef 4 4 1\n");  assert(!vka_compute_pass_list(&k));          // complete for this driver and cache
-        accepted_now = 0; assert(vka_compute_pass_list(&k) == 4); free(k); accepted_now = 1;   // a cache not read as saved (a driver change): again
-        record("1 1234567890abcdef 3 4 1\n");  assert(vka_compute_pass_list(&k) == 4); free(k);   // the import stopped part way
-        record("1 0000000000000001 4 4 1\n");  assert(vka_compute_pass_list(&k) == 4); free(k);   // another driver or library
-        record("1 1234567890abcdef 5 5 1\n");  assert(vka_compute_pass_list(&k) == 4); free(k);   // another entry count
-        unlink(rec); checkpoint_ok = 0; assert(!vka_compute_pass_done(4, 1) && has(NULL));       // the cache not saved: nothing written
-        checkpoint_ok = 1; assert(vka_compute_pass_done(4, 1) && has("1 1234567890abcdef 4 4 1\n"));
+        assert(vka_compute_pass_list(&k, &resume, &skipped) == 4 && k[0] == 1 && k[1] == 3 && k[2] == 4 && k[3] == 6); free(k);   // none yet: the library's compute entries in order
+        record("1 1234567890abcdef 4 4 1\n");  assert(!vka_compute_pass_list(&k, &resume, &skipped));          // complete for this driver and cache
+        accepted_now = 0; assert(vka_compute_pass_list(&k, &resume, &skipped) == 4); free(k); accepted_now = 1;   // a cache not read as saved (a driver change): again
+        record("1 1234567890abcdef 3 4 1\n");  assert(vka_compute_pass_list(&k, &resume, &skipped) == 1 && resume == 3 && skipped == 1 && k[0] == 6); free(k);   // the import stopped part way
+        record("1 0000000000000001 4 4 1\n");  assert(vka_compute_pass_list(&k, &resume, &skipped) == 4); free(k);   // another driver or library
+        record("1 1234567890abcdef 5 5 1\n");  assert(vka_compute_pass_list(&k, &resume, &skipped) == 4); free(k);   // another entry count
         return 0;
     }
     setenv("DM_VK_IMPORT_PROGRESS", rec, 1); unlink(rec);
     low_mem = !strcmp(mode, "lowmem"); interrupted = !strcmp(mode, "interrupted");
+    mergefail = !strcmp(mode, "mergefail");
+    checkpoint_ok = strcmp(mode, "savefail") != 0; stop_save = !strcmp(mode, "stop_save");
+    floor_stop = !strcmp(mode, "floor"); reuse = !strcmp(mode, "reuse");
+    int resumed = !strcmp(mode, "resume");
+    if (resumed) record("1 1234567890abcdef 3 4 1\n");
+    use_private = !checkpoint_ok || stop_save || mergefail || floor_stop || reuse || resumed || !strcmp(mode, "filtered") || !strcmp(mode, "stop");
     if (!strcmp(mode, "fail")) fail_key = 6;
     if (!strcmp(mode, "stop")) stop_key = 3;
     prep_arm(); g_prep_decided = 1;
     g_pw_load_n = 1; g_pw_target = strcmp(mode, "filtered") != 0;   // RAM saver can defer every recipe
     g_pred_on = 1; hold_plan();   // the hold's start: its whole count before anything is built
-    assert(atomic_load(&g_hold_planned) && atomic_load(&g_hc_total) == 4 && planned == 1 && !built);
+    unsigned remaining = resumed ? 1 : 4;
+    assert(atomic_load(&g_hold_planned) && atomic_load(&g_hc_total) == remaining && planned == 1 && !built);
     hold_compute();
     printf("%s: %d built, %u of %u checked\n", mode, built, atomic_load(&g_hc_checked), atomic_load(&g_hc_total));
-    assert(atomic_load(&g_hc_total) == 4 && g_gate.busy == 0 && !atomic_load(&g_pred_busy));
+    assert(atomic_load(&g_hc_total) == remaining && g_gate.busy == 0 && !atomic_load(&g_pred_busy));
     if (!strcmp(mode, "all") || !strcmp(mode, "filtered")) assert(built == 3 && has("1 1234567890abcdef 4 4 1\n") && atomic_load(&g_prep));   // NDVE skipped, the rest made
     else if (low_mem) assert(!built && !has("1 1234567890abcdef 4 4 1\n"));
-    else if (interrupted) assert(built == 2 && has(NULL));
-    else if (!strcmp(mode, "fail")) assert(built == 3 && has(NULL));
-    else assert(built == 2 && atomic_load(&g_hc_checked) == 2 && has(NULL) && !atomic_load(&g_prep));   // stop: the Skip ended the hold once the build in flight returned, no other started
+    else if (interrupted) assert(built == 2 && has("1 1234567890abcdef 1 4 0\n"));   // success beyond the hole does not count
+    else if (mergefail || !checkpoint_ok) assert(transferred == 3 && has(NULL));
+    else if (stop_save) assert(transferred == 3 && has("1 1234567890abcdef 3 4 1\n") && !atomic_load(&g_prep));
+    else if (resumed || reuse) assert(built == (resumed ? 1 : 2) && transferred == built && has("1 1234567890abcdef 4 4 1\n"));
+    else if (fail_key) assert(built == 3 && has("1 1234567890abcdef 3 4 1\n"));
+    else {
+        unsigned prefix = floor_stop ? 1 : 2;
+        assert(transferred == prefix && atomic_load(&g_hc_checked) == prefix);
+        assert(floor_stop ? has("1 1234567890abcdef 1 4 0\n") : has("1 1234567890abcdef 2 4 0\n") && !atomic_load(&g_prep));
+        assert(vka_compute_pass_list(&k, &resume, &skipped) == 4 - prefix && resume == prefix && !skipped && k[0] == (floor_stop ? 3 : 4));
+        free(k);
+    }
     return 0;
 }
 """
@@ -750,7 +801,7 @@ int main(int argc, char **argv) {
             exe = Path(td) / 'compute'
             subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wno-unused-function', '-Wno-unused-variable', '-fsanitize=address,undefined', '-I', VK, '-x', 'c', '-', '-pthread', '-o', exe],
                            input=fixture, text=True, check=True)
-            for mode in ('list', 'all', 'filtered', 'fail', 'stop', 'lowmem', 'interrupted'):
+            for mode in ('list', 'all', 'filtered', 'fail', 'mergefail', 'savefail', 'stop_save', 'stop', 'floor', 'resume', 'reuse', 'lowmem', 'interrupted'):
                 subprocess.run([exe, mode, Path(td) / (mode + '.progress')], check=True)
 
 if __name__ == '__main__':

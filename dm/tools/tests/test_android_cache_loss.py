@@ -165,6 +165,7 @@ class CacheLoss(unittest.TestCase):
     def test_open_and_schedule(self):
         text = (VK / 'vka_pso.c').read_text()
         opening = text[text.index('#define VKA_PC_REF_STYPE'):text.index('static void pc_open(void) {')]
+        opening += text[text.index('static const char *hc_game_reason('):text.index('static void hc_destroy(')]
         scheduling = text[text.index('void vka_pso_save(int force) {'):text.index('// Import must distinguish')]
         driver = r'''
 #include <assert.h>
@@ -199,7 +200,7 @@ static int g_pc_persisted, g_sv_up, creates, snapshots, reject;
 static size_t g_pc_size;
 static VkPipelineCache g_pc;
 static vka_pck_stamp g_pck;
-static struct { VkDevice dev; VkPhysicalDeviceProperties props; int driver_id; } V;
+static struct { VkDevice dev; VkPhysicalDeviceProperties props; int driver_id, pc_merge; } V;
 #ifndef MADV_PAGEOUT
 #define MADV_PAGEOUT MADV_DONTNEED   // (Linux only; the test's host may not have it)
 #endif
@@ -224,7 +225,7 @@ static VkResult create(VkDevice d, const VkPipelineCacheCreateInfo *ci, const Vk
         asked++; if (honour) r->honoured = 1;
     }
     if (expect_size) {
-        assert(((const unsigned char *)ci->pInitialData)[32] == 0x42);
+        assert(((const unsigned char *)ci->pInitialData)[32] == (expect_size == 36 ? 0 : 0x42));
         expect_size = 0;
     } else assert(!ci->pInitialData);
     creates++;
@@ -232,9 +233,15 @@ static VkResult create(VkDevice d, const VkPipelineCacheCreateInfo *ci, const Vk
     *p = (VkPipelineCache)1;
     return VK_SUCCESS;
 }
-static VkResult size_query(VkDevice d, VkPipelineCache c, size_t *n, void *out) { (void)d; (void)c; assert(!out); *n = 4096; return VK_SUCCESS; }
+static VkResult size_query(VkDevice d, VkPipelineCache c, size_t *n, void *out) {
+    (void)d; (void)c;
+    if (out) { assert(*n >= 36); *n = expect_size = 36; memset(out, 0, *n); }
+    else *n = 4096;
+    return VK_SUCCESS;
+}
+static void destroy(VkDevice d, VkPipelineCache c, const VkAllocationCallbacks *a) { (void)d; (void)c; (void)a; }
 static PFN_vkCreatePipelineCache dummy_create = create;
-static struct { PFN_vkCreatePipelineCache vkCreatePipelineCache; PFN_vkGetPipelineCacheData vkGetPipelineCacheData; } vk;
+static struct { PFN_vkCreatePipelineCache vkCreatePipelineCache; PFN_vkGetPipelineCacheData vkGetPipelineCacheData; PFN_vkDestroyPipelineCache vkDestroyPipelineCache; } vk;
 '''
         cases = r'''
 int main(int argc, char **argv) {
@@ -242,7 +249,7 @@ int main(int argc, char **argv) {
     int mode = atoi(argv[1]);
     (void)pc_map_prefetch;   // (the save's, stubbed here)
     setenv("DM_VK_PCACHE", "cache", 1);
-    vk.vkCreatePipelineCache = dummy_create; vk.vkGetPipelineCacheData = size_query;
+    vk.vkCreatePipelineCache = dummy_create; vk.vkGetPipelineCacheData = size_query; vk.vkDestroyPipelineCache = destroy;
     unsigned char b[33] = {0};
     uint32_t words[4] = {32, VK_PIPELINE_CACHE_HEADER_VERSION_ONE, 0, 0};
     memcpy(b, words, sizeof words); b[32] = 0x42;
@@ -254,13 +261,22 @@ int main(int argc, char **argv) {
     expect_size = mode == 0 || mode == 2 || mode >= 5 ? sizeof b : 0; reject = mode == 2;
     if (mode >= 5) V.driver_id = VK_DRIVER_ID_MESA_TURNIP;   // 5: a Turnip that keeps the data by reference, 6: one that ignores the request
     honour = mode == 5;
+    assert(vka_cache_replace("cache.hold.snapshot", "old", 3) == 1);
     pc_open_once();
+    assert(access("cache.hold.snapshot", F_OK) != 0);
     assert(g_pc_carried_from == (mode == 7 ? 2 : 0));   // only a carried, content-checked stamp permits a linked store
     g_sv_up = 0; // Exercise the synchronous saver on the test clock.
     assert(g_pc && creates == (reject ? 2 : 1));
     assert(g_pc_persisted == (mode == 0 || mode >= 5));
     assert(g_pc_size == (mode == 0 || mode >= 5 ? 4096 : 0));   // the driver's size of the cache it accepted: a later save skips one that has not grown
     assert(asked == (mode >= 5));   // asked only of Turnip, and only with data
+    assert(!V.pc_merge);   // Android API 35 filters out maintenance8
+    if (mode == 5) assert(!hc_game_reason() && creates == 1);   // mapped, no probe
+    if (mode == 1) {
+        V.driver_id = VK_DRIVER_ID_MESA_TURNIP; honour = 1;
+        assert(!hc_game_reason() && creates == 3 && asked == 1);   // empty cache round trip
+    }
+    if (mode == 6) assert(strstr(hc_game_reason(), "ignored"));
     if (mode >= 5) { assert(mode == 5 ? g_pc_map && g_pc_map_len == sizeof b : !g_pc_map); return 0; }   // kept mapped only when the driver says so
     assert(!g_pc_map);
     vka_pso_save(0);

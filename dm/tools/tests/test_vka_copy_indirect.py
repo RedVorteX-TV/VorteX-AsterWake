@@ -130,7 +130,9 @@ static uint64_t vka_rp_fence(void) { return fence; }
 #define VRED_ONCE(...) ((void)0)
 #define VKA_ENV(k,d) fit
 #define t2t_depth_draw(...) 0
-#define vka_img_written(...) ((void)0)
+static int reads;
+#define vka_img_read(s) (assert((s)==&images[0]), reads++)
+#define vka_img_written(...) assert(reads == g_stat_ops + 1)
 #define vka_block_store(cb,d,lv,z,n,r) (stored_rect(r))
 static void stored_rect(VkRect2D r) { stored = r; stores++; }
 static int vka_fmt_of(int fmt, vka_fmt *f) { format_lookups++; *f = (vka_fmt){FMT,FMT,0,0,4,1,1}; return 1; }

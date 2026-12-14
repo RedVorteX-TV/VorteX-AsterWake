@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "../../gfx/vk_android/vka_texlimit.h"
+#include "../../gfx/vk_android/vka_texprobe.h"
 
 static int fails;
 #define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
@@ -121,7 +122,51 @@ static int run_budget(int old, int fresh, uint64_t each, uint64_t limit, int fra
     *bytes_left = bytes; free(im); free(c); return busy;
 }
 
+static void texture_probes(void) {
+    static rc_ring ring;
+    rc_key k = {1, 2, 4096, 8192, 7}, other = k;
+    rc_victim v = {.key = k, .ns = 42};
+    other.serial += RC_N;
+    rc_put(&ring, v); rc_put(&ring, (rc_victim){.key = other});
+    rc_victim *hit = rc_take(&ring, k);
+    CHECK(hit && hit->ns == 42 && !rc_take(&ring, k) && rc_take(&ring, other), "serial collision and one-shot recreation");
+    for (int i = 0; i < 4; i++) {
+        rc_key bad = k;
+        if (!i) bad.gen++; else if (i == 1) bad.addr++; else if (i == 2) bad.size++; else bad.desc++;
+        rc_put(&ring, v);
+        CHECK(!rc_take(&ring, bad) && !rc_take(&ring, k), "mismatch consumes the old lifetime %d", i);
+    }
+    rc_put(&ring, v);
+    for (int i = 0; i < RC_N; i++) { other.serial++; rc_put(&ring, (rc_victim){.key = other}); }
+    CHECK(!rc_take(&ring, k) && ring.drops == 1 && rc_take(&ring, other), "FIFO wrap");
+    ra_book b = {0};
+    ra_range r = {4097, 8193, 16384, 2, 5};
+    int a = ra_book_hint(&b, r, 4096);
+    CHECK(a == 0 && b.bytes == 16384 && ra_book_hint(&b, r, 4096) == RA_DUP, "two pages per layer, one hint");
+    r.gen++;
+    CHECK(ra_book_hint(&b, r, 4096) == 1, "a new pool at the same address is distinct");
+    r.step *= 2;
+    CHECK(ra_find(&b, r) < 0, "different layer stride");
+    ra_release(&b, 0, 1); ra_release(&b, 1, 0);
+    CHECK(b.bytes == 32768, "both pending work and completed hints until the draw ends count");
+    ra_range full = {0, RA_LEAD, 0, 1, 6};
+    CHECK(ra_book_hint(&b, full, 4096) == RA_CAP, "outstanding limit");
+    ra_release(&b, 0, 0); ra_release(&b, 1, 1);
+    CHECK(!b.bytes && ra_book_hint(&b, full, 4096) == 0 && ra_book_hint(&b, r, 4096) == RA_CAP, "exactly one MiB");
+}
+
 int main(void) {
+    uint32_t visits = 262144;
+    CHECK(!vktl_pack_visits(&visits, UINT32_MAX, 1) && visits == 262144, "oversize tables refused without overflow");
+    CHECK(vktl_pack_visits(&visits, 122880, 8192) && !visits, "preflight charges both scans");
+    CHECK(!vktl_pack_visits(&visits, 1, 0), "no further descriptors this pass");
+    CHECK(vktl_idle_pack(2, 64*MIB, 1, 0, 33, 33), "Strong can compact between loads on a fully idle prepare");
+    CHECK(!vktl_idle_pack(1, 64*MIB, 1, 0, 33, 33) && !vktl_idle_pack(0, 64*MIB, 1, 0, 33, 33), "normal tiers unchanged");
+    CHECK(!vktl_idle_pack(2, 64*MIB-1, 1, 0, 33, 33), "leave some room for new images");
+    CHECK(!vktl_idle_pack(2, 64*MIB, 0, 0, 33, 33), "no moves at the idle timeout or when disabled");
+    CHECK(!vktl_idle_pack(2, 64*MIB, 1, 1, 33, 33), "need complete slot tracking");
+    CHECK(!vktl_idle_pack(2, 64*MIB, 1, 0, 32, 33) && !vktl_idle_pack(2, 64*MIB, 1, 0, 0, 0), "no earlier or unknown submission");
+    texture_probes();
     vktl_cfg fix = vktl_cfg_default();                    // DM_VK_IMG_RESERVE_MB=0, DM_VK_IMG_PSI=1: the shipped policy
     vktl_cfg off = vktl_cfg_default(); off.psi = 0;       // DM_VK_IMG_PSI=0: the build before this rule, as v0.3.24 had it
 
@@ -275,6 +320,11 @@ int main(void) {
         CHECK(!vktl_overwritten(0x1000, 0x400, 50, 1, 0x0f00, 0x17f, 51), "under an eighth of it: stays");
         CHECK(!vktl_overwritten(0x1000, 0x400, 50, 1, 0x1400, 0x400, 51), "the next one in memory: stays");
         CHECK(!vktl_overwritten(0x1000, 0x400, 51, 1, 0x1000, 0x100, 51), "used in the frame of that write: stays"); }
+    { vktl_cover c = {0};
+        CHECK(vktl_cover_add(&c, 100, 100, 80, 50) == 30 && c.bytes == 30, "clip at the start");
+        CHECK(vktl_cover_add(&c, 100, 100, 110, 10) == 10 && c.bytes == 30, "a contained writer adds nothing");
+        CHECK(vktl_cover_add(&c, 100, 100, 120, 40) == 40 && c.bytes == 60, "overlap counts once");
+        CHECK(vktl_cover_add(&c, 100, 100, 170, 50) == 30 && c.bytes == 90, "leave a gap and clip at the end"); }
     {   // which GPU-written images may go under pressure (vktl_gpu_redrawn): only those the game draws again before reading them
         CHECK(vktl_gpu_redrawn(5000, 5000, 4999, VKTL_KEEP_FRAMES), "a target drawn every frame it is read: may go");
         CHECK(!vktl_gpu_redrawn(9000, 4000, 0, VKTL_KEEP_FRAMES), "Ocarina's floor map, drawn once at the area load and read since: stays");
@@ -286,6 +336,24 @@ int main(void) {
         CHECK(!vktl_park_keep(4001, 4000, VKTL_KEEP_FRAMES), "a target drawn and read in the same frames: not kept");
         CHECK(!vktl_park_keep(5000, 5000, VKTL_KEEP_FRAMES), "a target drawn every frame it is read: not kept");
         CHECK(!vktl_park_keep(9000, 0, VKTL_KEEP_FRAMES), "never written: not kept"); }
+    {   // Strong limits the extra keeps even with an explicit larger switch. Only a tight budget prune can take them first.
+        CHECK(vktl_park_once_mb(0, 16) == 16 && vktl_park_once_mb(1, 16) == 16, "Off and On keep the configured cap");
+        CHECK(vktl_park_once_mb(2, 16) == 4 && vktl_park_once_mb(2, 2) == 2, "Strong keeps at most 4 MiB");
+        CHECK(!vktl_park_once_mb(2, 0) && !vktl_park_once_mb(2, -1), "a nonpositive cap disables the extra keeps");
+        uint64_t cap = vktl_park_once_mb(2, 16) * MIB;
+        CHECK(vktl_park_keep_once(5, 1, MIB, 3 * MIB, cap) && !vktl_park_keep_once(5, 1, MIB, 3 * MIB + 1, cap), "Strong's last byte fits");
+        CHECK(!vktl_park_keep_once(5, 1, 0, 0, 0), "no uncounted images when the switch is off");
+        CHECK(vktl_park_once_pressure(2, 1, 1), "Strong under pressure takes the extra keeps first");
+        CHECK(!vktl_park_once_pressure(1, 1, 1) && !vktl_park_once_pressure(0, 1, 1), "no pressure exception outside Strong");
+        CHECK(!vktl_park_once_pressure(2, 0, 1) && !vktl_park_once_pressure(2, 1, 0), "both low RAM and a budget prune are required");
+        CHECK(vktl_order(VKTL_ONCE_FIRST, 90, 0, 10) < 0 && vktl_order(VKTL_ONCE_FIRST, 10, VKTL_ONCE_FIRST, 90) < 0, "extra keeps first, oldest first"); }
+    {   // which parked GPU-written images not read after drawing are kept all the same (vktl_park_keep_once): drawn once, small, within the cap
+        CHECK(vktl_park_keep_once(4000, 2, 180 << 10, 0, 16 << 20), "Ocarina's far terrain map, painted and mipped at the area load, 180 KiB: kept");
+        CHECK(!vktl_park_keep_once(4000, 3, 180 << 10, 0, 16 << 20), "a target drawn three frames in a row: not kept");
+        CHECK(!vktl_park_keep_once(4000, 1, 8 << 20, 0, 16 << 20), "a large target drawn once: not kept");
+        CHECK(!vktl_park_keep_once(4000, 1, 180 << 10, (16 << 20) - (100 << 10), 16 << 20), "past the cap: not kept");
+        CHECK(!vktl_park_keep_once(4000, 1, 180 << 10, 0, 0), "cap 0 (DM_VK_IMG_PARK_ONCE_MB=0): not kept");
+        CHECK(!vktl_park_keep_once(0, 0, 180 << 10, 0, 16 << 20), "never written: not kept"); }
     {   // when a parked image goes (vktl_park_expired), and which storage reuse lets a kept one go (vktl_ranges_overlap)
         CHECK(!vktl_park_expired(1029, 1000, 30, 0), "a target parked 29 frames ago: still parked");
         CHECK(vktl_park_expired(1030, 1000, 30, 0), "a target parked 30 frames ago: goes");
@@ -482,6 +550,11 @@ int main(void) {
       CHECK(!vktl_saver_prune_due(650 * MIB, 600 * MIB, 600 * MIB, 0, 650 * MIB), "a dry saver pass holds off while the cache stays over the cap");
       CHECK(vktl_saver_prune_due(651 * MIB, 600 * MIB, 600 * MIB, 0, 650 * MIB), "cache growth can retry the dry pass");
       CHECK(vktl_saver_prune_due(650 * MIB, 600 * MIB, 600 * MIB, 0, 0), "a limit update can retry the dry pass"); }
+    { uint64_t until = 100 + VKTL_LOAD_TAIL_NS;
+      CHECK(!vktl_load_stage(0, 1, UINT64_MAX, 100) && !vktl_load_stage(1, 1, UINT64_MAX, 100), "only Strong changes staging");
+      CHECK(!vktl_load_stage(2, 0, UINT64_MAX, 100) && !vktl_load_stage(2, 1, 0, 100), "disabled or no load");
+      CHECK(vktl_load_stage(2, 1, UINT64_MAX, 100) && vktl_load_stage(2, 1, until, 3000000099ull), "load and the next three seconds");
+      CHECK(!vktl_load_stage(2, 1, until, 3000000100ull), "normal staging after the load"); }
     { vktl_load l = {0};   // a loading screen: little drawn, and much made meanwhile
       CHECK(!vktl_load_update(&l, 1, 1000, 1800 * MIB, 900 * MIB, 5 * GIB) && !l.frame, "a scene that draws half the cache is no load");
       CHECK(!vktl_load_update(&l, 1, 1060, 1800 * MIB, 60 * MIB, 5 * GIB) && l.frame == 1060, "little drawn: not a load yet (a menu draws as little)");
@@ -489,8 +562,13 @@ int main(void) {
       CHECK(vktl_load_keep_frames(&l, 1300, 300) == 300, "the usual keep while it is none");
       CHECK(vktl_load_update(&l, 1, 1200, 1800 * MIB, 60 * MIB, 5 * GIB + 256 * MIB), "an area's images made meanwhile: a load");
       CHECK(vktl_load_keep_frames(&l, 1200, 300) == 148 && vktl_load_keep_frames(&l, 2000, 300) == 300, "kept: what was used since the fall, at most the usual frames");
-      CHECK(vktl_load_gpu(&l, 60) && !vktl_load_gpu(&l, 3), "a target drawn every frame may go, one drawn over an area's first frames may not");
-      CHECK(!vktl_load_update(&l, 1, 1400, 1200 * MIB, 600 * MIB, 6 * GIB) && !l.frame && !vktl_load_gpu(&l, 60), "the area drawn again: over");
+      CHECK(vktl_load_gpu(&l, 60, 1, 0) && !vktl_load_gpu(&l, 3, 1, 0), "a target drawn every frame may go, one drawn over an area's first frames may not");
+      int history = vktl_gpu_history(101, 100, 200, 0);
+      CHECK(history && vktl_gpu_redrawn(101, 100, 98, VKTL_KEEP_FRAMES), "a ping-pong read passes the redraw test");
+      CHECK(!vktl_gpu_history(102, 102, 206, 0) && vktl_gpu_history(102, 102, 0, 0), "a draw before the sample counts, a bind alone does not");
+      CHECK(vktl_gpu_history(102, 102, 206, 206) && !vktl_gpu_history(102, 102, 206, 207), "only a later pool submission proves the draw came first");
+      CHECK(!vktl_load_gpu(&l, 60, 1, history) && vktl_load_gpu(&l, 60, 2, history) && !vktl_load_gpu(&l, 60, 0, 0), "even one earlier history read protects the target in mode 1");
+      CHECK(!vktl_load_update(&l, 1, 1400, 1200 * MIB, 600 * MIB, 6 * GIB) && !l.frame && !vktl_load_gpu(&l, 60, 1, 0), "the area drawn again: over");
       CHECK(!vktl_load_update(&l, 0, 1500, 1800 * MIB, 0, 9 * GIB) && !l.frame, "off without RAM saver"); }
     { vktl_kgsl kgsl = {0};
       CHECK(!vktl_kgsl_update(&kgsl, 0, MIB), "a failed first KGSL sample leaves Vulkan eligible");

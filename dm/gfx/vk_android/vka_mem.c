@@ -2047,6 +2047,14 @@ int vka_mod_off(uint64_t addr, const char **name, uint64_t *off) {
 // back, the file's blocks on disk, the process's write_bytes since the first move (all of its writes to storage, not only these), the failures
 static pthread_mutex_t g_fbmu = PTHREAD_MUTEX_INITIALIZER;   // the table and the file's size; lock order g_pl, then g_fbmu (never held across a swap)
 static vkfb_tab g_fb; static _Atomic int g_fb_n;            // pieces still mapped from the file (g_fb_n: their count, read without the lock)
+static vkfb_pages g_fb_pages;   // published with the first g_fb_n, for the memcpy counters only
+static void fr_report(void);
+static void fb_copy_init(void) {
+    uint8_t *gb; size_t gs; void svc_guest_range(uint8_t **base, size_t *size); svc_guest_range(&gb, &gs);
+    g_fb_pages.bits = calloc((gs / VKFB_PG + 63) / 64, sizeof *g_fb_pages.bits);
+    if (g_fb_pages.bits) { g_fb_pages.lo = (uintptr_t)gb; g_fb_pages.hi = (uintptr_t)gb + gs; }
+    else VRED("file-backed pools: no memory for the source and small copy counters");
+}
 static vkfb_tab g_fbk;   // with DM_MEM_KEEP: each moved pool's file range [lo, hi) and its kind in off (1 shader, 2 texture); file offsets are never reused (under g_fbmu)
 static int g_fb_fd = -2, g_fb_pm = -2, g_fb_err; static uint64_t g_fb_next;
 static struct { uint64_t pools, moved, kept, back, cut, fails, back_fails, gone; int64_t wb0; } g_fbs;   // kept: of moved, bytes left in memory at the move (fb_keep)
@@ -2079,6 +2087,7 @@ int dm_gfx_fileback_line(char *b, size_t n) {   // hle_nvn.c shp_report: the tot
     pthread_mutex_lock(&g_fbmu);
     int any = g_fbs.pools || g_fbs.fails; if (any) fb_line(b, n);
     pthread_mutex_unlock(&g_fbmu);
+    if (any) fr_report();   // also when all the copies were small or only read from the file
     return any;
 }
 // The file-backed pools' bytes, for the texture cache's RAM rule (vka_tex.c img_limit_update, under g_tmu): a trylock, so no lock order with g_fbmu is made; a busy table
@@ -2122,6 +2131,7 @@ void dm_gfx_pool_fileback(const void *mem, uint64_t size, int kind) {   // hle_n
     pthread_mutex_lock(&g_fbmu);
     int over = 0; for (int i = 0; i < g_fb.n; i++) over |= g_fb.p[i].lo < hi && lo < g_fb.p[i].hi;
     if (g_fb_fd == -2) {
+        fb_copy_init();
         const char *dir = getenv("TMPDIR"); g_fb_fd = dir && *dir ? vkfb_open(dir, &g_fb_err) : (g_fb_err = ENOENT, -1);
         g_fb_pm = open("/proc/self/pagemap", O_RDONLY | O_CLOEXEC); g_fbs.wb0 = proc_write_bytes();
         if (g_fb_fd < 0) VRED("file-backed pools: no unlinked file in TMPDIR %s (%s): pools stay anonymous memory", dir ? dir : "(unset)", strerror(g_fb_err));
@@ -2154,6 +2164,7 @@ void dm_gfx_pool_fileback(const void *mem, uint64_t size, int kind) {   // hle_n
     char st[400];
     pthread_mutex_lock(&g_fbmu);
     if (!r && !vkfb_tab_add(&g_fb, lo, hi, (uint64_t)off)) r = -ENOMEM;   // (not in the table: it would never go back; a table that cannot grow is a failure, the pool is moved back below)
+    if (!r) vkfb_mark(&g_fb_pages, lo, hi, 1);
     int nlog = 0; if (!r) { g_fbs.pools++; g_fbs.moved += copied; if (keep) g_fbs.kept += copied; atomic_store(&g_fb_n, g_fb.n); nlog = g_fbs.pools <= 8 || !(g_fbs.pools & 63); } else g_fbs.fails++;
     if (!r && rk_on()) vkfb_tab_add(&g_fbk, (uintptr_t)off, (uintptr_t)off + size, (uint64_t)kind);   // (the keeper's log by kind; a table that cannot grow only loses the kind)
     if (r && r != -ENOMEM) vkfb_punch(g_fb_fd, (uint64_t)off, size);
@@ -2177,6 +2188,7 @@ static void fb_placed(uintptr_t lo, uintptr_t hi) {
     if (!atomic_load_explicit(&g_fb_n, memory_order_relaxed)) return;
     pthread_mutex_lock(&g_fbmu);
     vkfb_piece cut[16]; int k = vkfb_cut(&g_fb, lo, hi, cut, 16);
+    if (k) vkfb_mark(&g_fb_pages, lo, hi, 0);
     for (int i = 0; i < k && i < 16; i++) { vkfb_punch(g_fb_fd, cut[i].off, cut[i].hi - cut[i].lo); g_fbs.cut += cut[i].hi - cut[i].lo; }
     int bad = k < 0 || k > 16; atomic_store(&g_fb_n, g_fb.n);
     pthread_mutex_unlock(&g_fbmu);
@@ -2191,6 +2203,7 @@ static void fb_gone(uintptr_t lo, uintptr_t hi, int back) {
     pthread_mutex_lock(&g_fbmu);
     int cap = g_fb.n + 1; vkfb_piece *cut = malloc((size_t)cap * sizeof *cut);
     int k = cut ? vkfb_cut(&g_fb, lo, hi, cut, cap) : 0;
+    if (k) vkfb_mark(&g_fb_pages, lo, hi, 0);
     if (k > cap) k = cap;
     if (!back) for (int i = 0; i < k; i++) { vkfb_punch(g_fb_fd, cut[i].off, cut[i].hi - cut[i].lo); g_fbs.cut += cut[i].hi - cut[i].lo; }
     atomic_store(&g_fb_n, g_fb.n);
@@ -2208,7 +2221,7 @@ static void fb_gone(uintptr_t lo, uintptr_t hi, int back) {
         }
         pthread_mutex_lock(&g_fbmu);
         if (!r || l) { vkfb_punch(g_fb_fd, cut[i].off, e - a); rb += c; lostn += l; }
-        else { failed++; vkfb_tab_add(&g_fb, a, e, cut[i].off); atomic_store(&g_fb_n, g_fb.n); }   // still the file's: kept in the table (a later release or this range's next pool finds it)
+        else { failed++; vkfb_tab_add(&g_fb, a, e, cut[i].off); vkfb_mark(&g_fb_pages, a, e, 1); atomic_store(&g_fb_n, g_fb.n); }   // still the file's: kept in the table (a later release or this range's next pool finds it)
         pthread_mutex_unlock(&g_fbmu);
     }
     if (back) pthread_mutex_unlock(&g_pl);
@@ -2222,25 +2235,45 @@ static void fb_gone(uintptr_t lo, uintptr_t hi, int back) {
 
 // ---------- Fresh writes (DM_MEM_FILEBACK_FRESH) ----------
 // A game that streams textures copies each over an old one's bytes. Where the kernel had dropped those pages, the copy's faults first read the old bytes back from flash, with
-// the 512 KiB around each (read_ahead_kb), only to overwrite them: Ocarina of Time in what an 8 GB phone has re-read 36 GB of file pages in 4 minutes, half of the page faults
+// up to 512 KiB around each (read_ahead_kb), only to overwrite them: Ocarina of Time in what an 8 GB phone has re-read 36 GB of file pages in 4 minutes, half of the page faults
 // were the game's texture thread in memcpy, and Android ended the game for the stall (2026-12-11). So the game's memcpy is bound to this one (loader.c bind_sym): for a copy of
 // FR_MIN bytes or more into a file-backed piece, the whole pages it covers that are not in memory become unwritten file blocks first (vkfb_fresh), and the faults read nothing
 enum { FR_MIN = 32 << 10 };
-static struct { _Atomic uint64_t n, bytes, fresh, ns; } g_fr;
+typedef struct { _Atomic uint64_t n, bytes; } fr_count;
+static struct { _Atomic uint64_t n, bytes, fresh, ns; fr_count src, small, runs; } g_fr;
+static inline void fr_add(fr_count *c, size_t bytes) {
+    if (!bytes) return;
+    atomic_fetch_add_explicit(&c->bytes, bytes, memory_order_relaxed);
+    atomic_fetch_add_explicit(&c->n, 1, memory_order_relaxed);
+}
+static void fr_report(void) {
+    if (!atomic_load(&g_fr.n) && !atomic_load(&g_fr.src.n) && !atomic_load(&g_fr.small.n)) return;
+    VLOGQ(mem, "fresh writes: %llu copies, %.1f MiB into file-backed pools, %.1f MiB of it not read back first; %.1f ms; source %llu copies %llu bytes, <32 KiB %llu copies %llu bytes, runs <4 pages %llu copies %llu bytes",
+          (unsigned long long)atomic_load(&g_fr.n), atomic_load(&g_fr.bytes) / 1048576.0, atomic_load(&g_fr.fresh) / 1048576.0, atomic_load(&g_fr.ns) / 1e6,
+          (unsigned long long)atomic_load(&g_fr.src.n), (unsigned long long)atomic_load(&g_fr.src.bytes),
+          (unsigned long long)atomic_load(&g_fr.small.n), (unsigned long long)atomic_load(&g_fr.small.bytes),
+          (unsigned long long)atomic_load(&g_fr.runs.n), (unsigned long long)atomic_load(&g_fr.runs.bytes));
+}
 static void fb_fresh(uintptr_t d, uintptr_t s, size_t n) {
     vkfb_piece p; int hit = 0;
     pthread_mutex_lock(&g_fbmu);
     for (int i = 0; i < g_fb.n && g_fb.p[i].lo < d + n; i++) if (g_fb.p[i].hi > d) { p = g_fb.p[i]; hit = 1; break; }   // (a copy over two pieces: the first's part)
     pthread_mutex_unlock(&g_fbmu);
     if (!hit) return;
-    uint64_t t0 = mono_ns(), f = vkfb_fresh(g_fb_fd, &p, d, s, n);
+    size_t skipped = 0;
+    uint64_t t0 = mono_ns(), f = vkfb_fresh(g_fb_fd, &p, d, s, n, &skipped);
     atomic_fetch_add(&g_fr.bytes, n); atomic_fetch_add(&g_fr.fresh, f); atomic_fetch_add(&g_fr.ns, mono_ns() - t0);
+    fr_add(&g_fr.runs, skipped);   // once per copy even if several short runs were left alone
     uint64_t k = atomic_fetch_add(&g_fr.n, 1) + 1;
-    if (k <= 4 || !(k & 1023)) VLOGQ(mem, "fresh writes: %llu copies, %.1f MiB into file-backed pools, %.1f MiB of it not read back first; %.1f ms", (unsigned long long)k,
-                                     atomic_load(&g_fr.bytes) / 1048576.0, atomic_load(&g_fr.fresh) / 1048576.0, atomic_load(&g_fr.ns) / 1e6);
+    if (k <= 4 || !(k & 1023)) fr_report();
 }
 static void *fresh_memcpy(void *d, const void *s, size_t n) {
-    if (__builtin_expect(n >= FR_MIN, 0) && atomic_load_explicit(&g_fb_n, memory_order_relaxed)) fb_fresh((uintptr_t)d, (uintptr_t)s, n);
+    if (atomic_load_explicit(&g_fb_n, memory_order_acquire)) {
+        // No mincore on the source or small writes: that would add a system call to the copies we only count.
+        fr_add(&g_fr.src, vkfb_covered(&g_fb_pages, (uintptr_t)s, n));
+        if (__builtin_expect(n >= FR_MIN, 0)) fb_fresh((uintptr_t)d, (uintptr_t)s, n);
+        else fr_add(&g_fr.small, vkfb_covered(&g_fb_pages, (uintptr_t)d, n));
+    }
     return memcpy(d, s, n);
 }
 void *dm_gfx_guest_memcpy(void) { const char *e = getenv("DM_MEM_FILEBACK_FRESH"); return e && *e && !atoi(e) ? NULL : (void *)fresh_memcpy; }   // NULL: the SDK's

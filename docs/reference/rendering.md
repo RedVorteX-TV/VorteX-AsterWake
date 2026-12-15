@@ -882,6 +882,13 @@ The replay on Metal (`dm/gfx/nvn/nvn_mtl.m`) and the Vulkan and OpenGL layers. E
 - **Check:** `t_android_memu` (`dm/host/tests`): hand-written task, triangle, points and per-primitive fixtures converted and passed by `spirv-val`; with `DM_VK_MEMU_LIB=<dmsh_vk.lib>` every task and mesh module of a library (OoT: 20 task and 500 mesh modules at both GL depth values, 15 pixel shaders, all valid). The compute forms were also run against the original modules in a SPIR-V interpreter (one workgroup, random inputs, mesh-only and task configurations): 490 of the 500 mesh modules (10 too large for the interpreter) and all 20 task modules give bit-identical outputs. Not yet on the phone.
 - **Found on:** [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md#found-on-this-game) on Turnip V39 (no mesh shading).
 
+### Mesh draws through compute read an unallocated task offset
+
+- **Symptom:** A mesh without a task shader reads arena word zero while another workgroup can write its first vertex there. The generated triangle fixture has 19 unguarded arena accesses with the full search.
+- **Cause:** The converted shader used a one-element table at zero for a draw with no task. It read that word at each search step and again for the final offset. Copies of missing payload words also loaded word zero. Selecting the result after a load still performs the read. The barrier between batches cannot order workgroups within one dispatch.
+- **Fix:** In `vka_memu_spv.c`, branch around the search and final load when the record has no task. Use the draw's first group plus the local group index. Copy only present payload words and write zero for the rest. The workgroup barrier stays outside the condition. `t_android_memu` checks the generated control flow.
+- **Found on:** [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md#found-on-this-game) while investigating intermittent GPU hangs. Whether these reads caused the hangs is unknown.
+
 ### Mesh draws through compute: white streaks where a depth prepass and an EQUAL pass meet
 
 - **Symptom:** (Android, mesh draws through compute: a driver without `VK_EXT_mesh_shader`) white streaks, dashes and blocks on scenery drawn with mesh shaders, white specks on the grass; the same on Turnip T30 and Turnip Gen8 V39, unchanged with a larger arena (`DM_VK_MESH_EMU_MB`).

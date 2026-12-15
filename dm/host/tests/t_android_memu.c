@@ -282,7 +282,35 @@ static void t_sink_mods(const char *dir) {
     CHECK(nmod && !bad, "every module of %s reordered inside blocks, converted with and without the pass, and valid with it where valid without", dir);
 }
 
+// The triangle fixture reads a payload. In its generated entry point the arena loads are the task search, the final offset and the payload copy.
+// A taskless draw has no offsets, and a short payload has no words past its end. Selecting zero after a load still reads a live output slot.
+static void t_task_reads(const uint32_t *w, size_t n, int direct) {
+    uint32_t entry = 0, arena = 0, fn = 0, task = 0, use = 0, task_end = 0, copy_end = 0;
+    int search = 0, copy = 0, unguarded = 0;
+    for (size_t i = 5; i < n; i += w[i] >> 16) {
+        const uint32_t *p = w + i;
+        uint32_t op = p[0] & 0xffff;
+        if (op == 15) entry = p[2];   // OpEntryPoint
+        if (op == 71 && p[2] == 33 && p[3] == VKA_MEMU_ARENA_BINDING) arena = p[1];
+        if (op == 54) fn = p[2];
+        if (!entry || fn != entry) continue;
+        if (op == 171 && !task) task = p[2];   // first OpINotEqual: (flags & TASK) != 0
+        if (op == 167 && p[3] == task) use = p[2];   // OpLogicalAnd: has a task and i < payload words
+        if (op == 250 && p[1] == task) task_end = p[3];   // OpBranchConditional: false edge
+        if (op == 250 && p[1] == use) copy_end = p[3];
+        if (op == 248 && p[1] == task_end) task_end = 0;
+        if (op == 248 && p[1] == copy_end) copy_end = 0;
+        if (op == 65 && p[3] == arena) {   // OpAccessChain
+            if (task_end) search++;
+            else if (copy_end) copy++;
+            else unguarded++;
+        }
+    }
+    CHECK(search == 18 && (direct ? copy == 0 : copy > 0) && !unguarded, "mesh arena reads: %d in task lookup, %d in payload range, %d unguarded", search, copy, unguarded);
+}
+
 int main(void) {
+    setenv("DM_VK_MEMU_TASK_GUARD", "1", 1);
     g_val = system("spirv-val --version >/dev/null 2>&1") == 0;
     t_order();
     t_size();
@@ -327,8 +355,12 @@ int main(void) {
         free(o);
     }
     {   // the converted triangle mesh stores every word of its outputs into the arena: 4 (position) + 1 (z again) + 4 (location 0) + 1 (location 2's component) + 3 (indices)
+        const char *env = getenv("DM_VK_MESH_PAYLOAD_DIRECT");
+        char *saved = env ? strdup(env) : NULL;
+        unsetenv("DM_VK_MESH_PAYLOAD_DIRECT");
         size_t n; uint32_t *o = vka_memu_cs(MEMU_MESH_TRI, sizeof MEMU_MESH_TRI / 4, 0, &n, err, sizeof err);
         CHECK(o && count_op(o, n, 62) >= 13, "13 word stores into the arena at least (%d stores)", o ? count_op(o, n, 62) : -1);
+        if (o) t_task_reads(o, n, 0);
         int bind = 0; for (size_t i = 5; o && i < n; i += o[i] >> 16) if ((o[i] & 0xffff) == 71 && o[i + 2] == 33 && (o[i + 3] == VKA_MEMU_ARENA_BINDING || o[i + 3] == VKA_MEMU_REC_BINDING || o[i + 3] == VKA_MEMU_CTL_BINDING)) bind++;
         CHECK(bind == 3, "the arena, the records and the control words bound at VKA_MEMU_ARENA_BINDING / _REC_BINDING / _CTL_BINDING");
         CHECK(o && count_op(o, n, 234) == 1, "one OpAtomicIAdd: the workgroup count of the statistics (%d)", o ? count_op(o, n, 234) : -1);
@@ -342,6 +374,17 @@ int main(void) {
         size_t n1; uint32_t *o1 = vka_memu_cs(MEMU_MESH_TRI, sizeof MEMU_MESH_TRI / 4, 1, &n1, err, sizeof err);
         CHECK(o1 && count_op(o1, n1, 196) == shl0 + 1 && count_op(o1, n1, 62) == count_op(o, n, 62), "component-major: the index bias shifted (vka_memu_vindex), as many stores");
         free(o1);
+        // The guard is fixed at first conversion. Direct payload reads bypass the copy loop.
+        setenv("DM_VK_MEMU_TASK_GUARD", "0", 1);
+        setenv("DM_VK_MESH_PAYLOAD_DIRECT", "1", 1);
+        o1 = vka_memu_cs(MEMU_MESH_TRI, sizeof MEMU_MESH_TRI / 4, 0, &n1, err, sizeof err);
+        CHECK(o1 && validate(o1, n1, "tri_direct"), "direct mesh payload valid (%s)", err);
+        if (o1) t_task_reads(o1, n1, 1);
+        free(o1);
+        setenv("DM_VK_MEMU_TASK_GUARD", "1", 1);
+        if (saved) setenv("DM_VK_MESH_PAYLOAD_DIRECT", saved, 1);
+        else unsetenv("DM_VK_MESH_PAYLOAD_DIRECT");
+        free(saved);
         // position invariance: each floating-point result NoContraction, once (the fixture's OpFMul, and its OpFAdd that already was)
         CHECK(o && count_dec(o, n, 42) == 2, "the OpFMul and the OpFAdd NoContraction, each once (%d)", o ? count_dec(o, n, 42) : -1);
         free(o);

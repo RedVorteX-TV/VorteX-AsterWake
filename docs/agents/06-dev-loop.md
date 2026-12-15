@@ -12,6 +12,28 @@ Asterwake's target is Android: a change is checked with the unit tests, the Pyth
    **Android 12 (API 31/32)**: an APK built with `-PnxMinSdk=31` is the experimental Android 12 build, so a change to the launcher's Java uses no call that exists only from API 33 (`InputStream.readAllBytes` / `readNBytes`: `Streams`; typed `getParcelableExtra`; `RECEIVER_NOT_EXPORTED`; `LocaleManager`; `POST_NOTIFICATIONS`; guard each other one with `Build.VERSION.SDK_INT`). `test_android_api31.py` scans for the usual ones; the full check is `./gradlew -PnxMinSdk=31 -PnxPackEngine=fake lintDebug` in `android/app` with 0 `NewApi` in `build/reports/lint-results-debug.xml`. Native code and the packer stage target API 31.
 4. **The pull request** names the tests that ran, the games and versions played on the phone, the phone and both drivers, measurements before and after where the change is about speed, memory, power or heat, and what was not checked.
 
+## Reproduce a bug in isolation
+
+If a failure takes a long session, save the first bad event and the last good one before restarting. Turn that transition into a small host test while the original run is still available.
+
+1. **Specify the rule.** Trace the first wrong value back to the code that produces it. Write down the input, the operation that makes it available, the first consumer and the expected value. Include IDs and ordering. One completion fence can cover several submissions.
+2. **Shrink the sequence.** Call the real decision or validation code. Stub only external effects such as the clock, queue, GPU writes or an asynchronous callback. Drive callbacks explicitly. Keep the previous operation when testing reuse or a barrier. Remove one event at a time while the test still fails for the same reason.
+3. **Prove the test can tell good from bad.** Run the healthy case, the failing case and a nearby valid edge case. For a negative control, remove one required ordering step in a throwaway copy and check that the test catches it. Check the actual value at the consumer and the first failing record. A final error count alone can match unrelated causes.
+4. **Test a competing explanation.** For example, omitting setup writes and clearing their results after setup can leave identical dispatch dimensions. If both match, log progress on either side of the disputed operation. Treat data read after GPU recovery as a snapshot. It cannot establish which commands ran.
+5. **Fix the earliest broken rule.** Keep the smallest regression test. Verify the same case fails on the original code and passes with the change. Keep the healthy path covered. Repeat the [Android checks](#checking-a-change-for-android) and the original scenario with matched settings. Report the host defect and the device symptom separately until evidence connects them.
+
+### Example of a batch ordering test
+
+A shader can write an indirect draw count. A later draw reads the count after a game barrier. Start with 0, have the writer produce 3, then record what the copy reads. Batching across that barrier can capture 0 before the writer runs. Check that the copy sees 3 for both task and mesh writers. A read-only pair should still batch. Also check that a skipped writer does not affect the next draw.
+
+From the checkout root, run the [host fixtures](../../dm/tools/tests/test_vka_render_gates.py) for that decision and completion slots. They use Python 3 and a C compiler, with no game or device.
+
+```sh
+python3 -B -m unittest -v \
+  dm.tools.tests.test_vka_render_gates.RenderGates.test_mesh_producer_before_indirect_copy \
+  dm.tools.tests.test_vka_render_gates.RenderGates.test_empty_commits_preserve_completion_slots
+```
+
 ## 1. Build and run on the Mac (upstream toolchain)
 
 | Step | Tool | Details |

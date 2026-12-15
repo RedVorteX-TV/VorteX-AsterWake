@@ -1078,6 +1078,8 @@ enum { NCARRY = 64 };
 static carry_t g_carry[NCARRY]; static int g_ncarry;
 static pop *carry_take(uint64_t fence, uint64_t signal, pop *ops, int *n) {
     if (!signal) {
+        // No completion effects to carry. Empty entries would accumulate when the covering signal has nothing to collect.
+        if (!*n) return ops;
         // A counter report's segment timestamp (kind 2, v: its query in the slot's range, q0: the slot's use) is read when the effects run, which can be after the slot is
         // reused (it waits for its own fence, not the timeline): sh_save keeps the slot's results at its reuse. (Before 2026-11-12 such a report took the completion time, the
         // same for every report carried to one signal: a game reading the GPU time between two of them read 0 ms, Ocarina of Time's dynamic resolution with the GPU waits on)

@@ -483,12 +483,15 @@ uint32_t *vka_memu_cs(const uint32_t *win, size_t nw, int soa, size_t *out_nw, c
     size_t tpos = O.n;
 
     // The functions, with the outputs' stores turned into arena stores
+    uint32_t function = 0;
     for (size_t i = m.first_fn; i < m.n;) {
         uint32_t op = m.w[i] & 0xffff, len = m.w[i] >> 16; const uint32_t *x = m.w + i;
         i += len;
         if ((op == OpAccessChain || op == OpInBoundsAccessChain) && len >= 4) {
             uint32_t base = x[3], res = x[2];
             if (direct && base == payload) continue;
+            if (L.task && payload && base == payload && len == 5 && x[4] < m.bound && m.isc[x[4]] && m.cval[x[4]] == 1)
+                ch[res].var = payload;   // task count, distinct from the per-lane payload indices
             if (base < m.bound && oid[base]) {
                 chain_t c = {0}; if (ch[base].var) c = ch[base]; else c.var = base;
                 for (uint32_t k = 4; k < len; k++) { if (c.n == 6) FAIL("an output chain of more than 6 indices"); c.idx[c.n++] = x[k]; }
@@ -515,6 +518,14 @@ uint32_t *vka_memu_cs(const uint32_t *win, size_t nw, int soa, size_t *out_nw, c
         if (op == OpVariable && len == 4 && x[3] == SCFunction && scalar_kind(&m, ptr_pointee(&m, x[1], NULL)) == 'b') {
             if (!cfalse) { cfalse = B.next++; INS(&B.T, OpConstantFalse, B.t_bool, cfalse); }
             INS(&O, OpVariable, x[1], x[2], SCFunction, cfalse); continue;
+        }
+        if (op == OpFunction) function = x[2];
+        // All lanes can publish the same count to payload[1]. The wrapper's barriers order
+        // initialization and consumption, but do not order the writers against one another.
+        // A lane-zero predicate would lose the count when only another lane reaches this store.
+        if (L.task && function != m.entry && payload && op == OpStore && len == 3 && x[1] < m.bound && ch[x[1]].var == payload) {
+            INS(&O, OpAtomicStore, x[1], cwg, c0, x[2]);   // Workgroup, relaxed
+            continue;
         }
         if (op == OpEmitMeshTasksEXT) { uint32_t r = B.next++; INS(&O, OpFunctionCall, B.t_void, r, task_out, x[1]); INS(&O, OpReturn); continue; }
         if (op == OpStore && len >= 3 && x[1] < m.bound && oid[x[1]]) {

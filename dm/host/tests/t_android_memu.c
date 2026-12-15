@@ -8,6 +8,7 @@
 #include "../../gfx/vk_android/vka_memu_spv.h"
 #include "../../gfx/vk_android/vka_memu_abi.h"
 #include "../../gfx/vk_android/vka_memu_order.h"
+#include "../../gfx/vk_android/vka_memu_record.h"
 #include "../../gfx/vk_android/vka_memu_size.h"
 #include "../../gfx/vk_android/vka_memu_sink.h"
 #include "../../gfx/vk_android/vka_spvpatch.h"
@@ -309,9 +310,34 @@ static void t_task_reads(const uint32_t *w, size_t n, int direct) {
     CHECK(search == 18 && (direct ? copy == 0 : copy > 0) && !unguarded, "mesh arena reads: %d in task lookup, %d in payload range, %d unguarded", search, copy, unguarded);
 }
 
+static void t_recording(void) {
+    for (int task = MEMU_NONE; task <= MEMU_SETS_FAILED; task++) {
+        for (int mesh = MEMU_NONE; mesh <= MEMU_SETS_FAILED; mesh++) {
+            CHECK(!memu_draw_ready(0, task, 1, 1, mesh), "missing setup");
+            CHECK(!memu_draw_ready(1, task, 0, 1, mesh), "missing distribution");
+            CHECK(memu_draw_ready(1, task, 1, 1, mesh) == (task == MEMU_RECORDED && mesh == MEMU_RECORDED), "task %d mesh %d", task, mesh);
+            CHECK(memu_draw_ready(1, task, 0, 0, mesh) == (mesh == MEMU_RECORDED), "direct mesh %d", mesh);
+        }
+    }
+    // Holes at either end and in the middle. Each remaining record keeps its original index.
+    for (unsigned mask = 0; mask < 256; mask++) {
+        uint8_t missing[8]; unsigned seen = 0;
+        for (int i = 0; i < 8; i++) missing[i] = (mask >> i) & 1;
+        for (int first = 0; first < 8;) {
+            int n = memu_dist_range(missing, 8, &first);
+            if (!n) break;
+            CHECK(first + n <= 8, "distribution range past end");
+            for (int j = 0; j < n; j++) seen |= 1u << (first + j);
+            first += n;
+        }
+        CHECK(seen == (255u ^ mask), "distribution mask %#x drew %#x", mask, seen);
+    }
+}
+
 int main(void) {
     setenv("DM_VK_MEMU_TASK_GUARD", "1", 1);
     g_val = system("spirv-val --version >/dev/null 2>&1") == 0;
+    t_recording();
     t_order();
     t_size();
     t_feeds();
@@ -340,6 +366,37 @@ int main(void) {
     convert(MEMU_MESH_TRI, sizeof MEMU_MESH_TRI / 4, 0, "mesh_tri", &L);
     convert(MEMU_MESH_PTS, sizeof MEMU_MESH_PTS / 4, 0, "mesh_pts", &L);
     convert(MEMU_TASK, sizeof MEMU_TASK / 4, 0, "task", &L);
+    {   // Elect lane three instead of zero. The conversion must preserve the election and the other payload writes.
+        uint32_t task[sizeof MEMU_TASK / 4], three = 0, eq = 0;
+        memcpy(task, MEMU_TASK, sizeof task);
+        for (size_t i = 5; i < sizeof task / 4; i += task[i] >> 16) {
+            if ((task[i] & 0xffff) == 43 && task[i + 3] == 3) three = task[i + 2];
+            if ((task[i] & 0xffff) == 170) { task[i + 4] = three; eq = task[i + 2]; break; }
+        }
+        size_t n = 0;
+        uint32_t *cs = vka_memu_cs(task, sizeof task / 4, 0, &n, err, sizeof err);
+        CHECK(cs && three && eq && validate(cs, n, "task_count"), "nonzero task publisher (%s)", err);
+        if (cs) {
+            uint32_t ptr = 0, scope = 0, sem = 0, index = 0, wg = 0;
+            int elected = 0, one = 0, relaxed = 0, local = 0;
+            for (size_t i = 5; i < n; i += cs[i] >> 16) {
+                if ((cs[i] & 0xffff) == 228) { ptr = cs[i + 1]; scope = cs[i + 2]; sem = cs[i + 3]; }
+                if ((cs[i] & 0xffff) == 170 && cs[i + 2] == eq && cs[i + 4] == three) elected++;
+            }
+            for (size_t i = 5; i < n; i += cs[i] >> 16)
+                if ((cs[i] & 0xffff) == 65 && cs[i + 2] == ptr) { wg = cs[i + 3]; index = cs[i + 4]; }
+            for (size_t i = 5; i < n; i += cs[i] >> 16) {
+                if ((cs[i] & 0xffff) == 59 && cs[i + 2] == wg) CHECK(cs[i + 3] == 4, "count in Workgroup storage");
+                if ((cs[i] & 0xffff) != 43) continue;
+                one += cs[i + 2] == index && cs[i + 3] == 1;
+                local += cs[i + 2] == scope && cs[i + 3] == 2;
+                relaxed += cs[i + 2] == sem && cs[i + 3] == 0;
+            }
+            CHECK(elected && wg && one && local && relaxed && count_op(cs, n, 228) == 1, "one relaxed workgroup atomic to payload[1]");
+            CHECK(count_op(cs, n, 62) >= 2 && count_op(cs, n, 224) == 2, "retain ordinary stores and both task barriers");
+            free(cs);
+        }
+    }
     {   // the task module's own storage buffer at set 0 binding VKA_MEMU_OCC_BINDING (an occlusion edit's pyramid) is kept as it is: decorated, a StorageBuffer variable, in
         // the entry point's interface (SPIR-V 1.4)
         size_t n; uint32_t *o = vka_memu_cs(MEMU_TASK, sizeof MEMU_TASK / 4, 0, &n, err, sizeof err);

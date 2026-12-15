@@ -38,6 +38,144 @@ def bindings():
 
 
 class RenderGates(unittest.TestCase):
+    def test_mesh_producer_before_indirect_copy(self):
+        draw = (VK / 'vka_memu_draw.inc').read_text()
+        checks = draw[draw.index('static int memu_hoistable'):draw.index('// A game barrier the replay')]
+        decide = draw[draw.index('        if (bars > 0 &&'):draw.index('        if (!MB.live)')]
+        prepared = draw[draw.index('        MB.writes |='):draw.index('        E->indexed =', draw.index('        MB.writes |='))]
+        code = r"""
+#include <assert.h>
+#include "dmsh_abi_vk.h"
+typedef struct { dmsh_vk_entry *e; dmsh_vk_bind *b; } vka_shader;
+static struct { int writes; } MB;
+""" + checks + r"""
+static int add(vka_shader *ts, vka_shader *ms, int bars, int cond, int ok) {
+    int res = ms != 0;
+""" + decide + r"""
+    if (!ok) return 1;
+""" + prepared + r"""
+    return 1;
+}
+int main(void) {
+    dmsh_vk_entry e = {.bind_count = 1};
+    dmsh_vk_bind src = {.kind = DMSH_VK_KIND_SBUF, .flags = DMSH_VK_BF_RW}, dst = {.kind = DMSH_VK_KIND_SBUF};
+    vka_shader wr = {&e, &src}, rd = {&e, &dst};
+    for (int i = 0; i < 3; i++) {
+        MB.writes = 0;
+        assert(add(i == 1 ? &wr : 0, i == 0 ? &wr : &rd, 0, 0, 1) == 1);
+        assert(add(0, &rd, 0, 0, 1) == 1);
+        int count = 0, early = add(0, &rd, 1, 0, 1);
+        int copied = early ? count : -1;   // A single batch copies every indirect argument before its compute work.
+        if (i < 2) count = 3;               // The first task or mesh shader writes the count.
+        if (!early) copied = count;         // A new batch sees that write.
+        assert(copied == count && early == (i == 2));
+    }
+    src.kind = DMSH_VK_KIND_IMG_UBO;
+    assert(add(0, &wr, 1, 0, 1) == 0);
+    assert(add(0, &wr, 0, 1, 1) == -1 && !MB.writes);
+    assert(add(&wr, &rd, 0, 0, 0) == 1 && !MB.writes);
+    assert(add(0, &rd, 1, 1, 1) == 1);
+    assert(add(&wr, &rd, 0, 0, 1) == 1 && MB.writes);
+    assert(add(0, &wr, 0, 1, 1) == -1);
+    assert(add(0, &rd, 1, 0, 1) == 0);
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run([compile_fixture(tmp, code)], check=True)
+
+    def test_graphics_writer_before_mesh_across_pass_split(self):
+        src = (VK / 'vka_draw.c').read_text()
+        inc = (VK / 'vka_memu_draw.inc').read_text()
+        barrier = src[src.index('int vka_rp_game_barrier('):src.index('void vka_rp_bar_stats(')]
+        mesh = inc[inc.index('// A game barrier the replay'):inc.index('// The record being replayed')]
+        writer = src[src.index('    if (!R.swrite && draw_writes'):src.index('    d->b.samples = R.samples;')]
+        code = r"""
+#include <assert.h>
+#include <stdio.h>
+#include "vka_memu_order.h"
+static struct { int on, swrite, block_mask, bar_pending, df; } R;
+static struct { int memu; } V = {1};
+static struct { vka_memu_order o; uint16_t bar[3]; int bars; } MB;
+static int g_bar_in, g_bar_kept;
+static uint64_t vka_memu_n_dropped;
+static struct { int nbk; } g_zs;
+#define VKA_ENV(name, value) (value)
+#define g_zlog_pass 0
+#define zlog_room() 0
+#define VLOG(...) ((void)0)
+#define draw_writes(sh, d) writes
+""" + barrier + mesh + r"""
+static void draw(int writes) {
+""" + writer + r"""
+}
+int main(void) {
+    int records[3];
+    for (int split = 0; split <= 1; ++split) for (int writes = 0; writes <= 1; ++writes) {
+        // The scan already crossed one kept barrier. Two calls share a record.
+        MB = (typeof(MB)){.bar = {0, 1, 2}};
+        vka_memu_order_add(&MB.o, records);
+        vka_memu_order_add(&MB.o, records + 1);
+        vka_memu_order_add(&MB.o, records + 1);
+        int count = 0, early = count;
+        R = (typeof(R)){.on = 1};
+        assert(vka_memu_order_take(&MB.o, records) == 0);
+        vka_memu_bar_met(vka_rp_game_barrier(0));
+        R = (typeof(R)){.on = 1};
+        draw(writes);
+        if (writes) count = 3;
+        if (split) R = (typeof(R)){.on = 1};  // a first texture upload ends the pass
+        draw(0);
+        assert(vka_memu_order_take(&MB.o, records + 1) == 1);
+        vka_memu_bar_met(vka_rp_game_barrier(0));
+        int hit = vka_memu_order_take(&MB.o, records + 1) >= 0;
+        int seen = hit ? early : count;
+        fprintf(stderr, "split=%d writes=%d prepared=%d read=%d expected=%d\n", split, writes, hit, seen, count);
+        if (seen != count || hit == writes) return 1;
+    }
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run([compile_fixture(tmp, code)], check=True)
+
+
+    def test_empty_commits_preserve_completion_slots(self):
+        src = (VK / 'vka_exec.c').read_text()
+        start = src.index('typedef struct { uint64_t fence; pop *ops;')
+        fn = src[start:src.index('static uint64_t sub_commit(', start)]
+        code = r"""
+#include <assert.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+typedef unsigned pop;
+#define VRED_ONCE(...) ((void)0)
+""" + fn + r"""
+static pop *effect(unsigned v) { pop *p = malloc(sizeof *p); *p = v; return p; }
+int main(void) {
+    int n = 0;
+    for (int i = 1; i <= NCARRY; i++) {
+        assert(!carry_take(i, 0, NULL, &n));
+        assert(!carry_take(i, i, NULL, &n));
+    }
+    assert(!g_ncarry);
+    n = 1;
+    assert(!carry_take(100, 0, effect(1), &n) && !n);
+    n = 1;
+    assert(!carry_take(102, 0, effect(3), &n) && !n);
+    n = 1;
+    pop *p = carry_take(101, 101, effect(2), &n);
+    assert(n == 2 && p[0] == 1 && p[1] == 2 && g_ncarry == 1);
+    free(p);
+    n = 0;
+    p = carry_take(102, 102, NULL, &n);
+    assert(n == 1 && *p == 3 && !g_ncarry);
+    free(p);
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run([compile_fixture(tmp, code)], check=True)
+
     def test_deferred_handles(self):
         draw = (VK / 'vka_draw.c').read_text()
         fn = draw[draw.index('static void deferred_handles'):draw.index('int vka_state_op')]

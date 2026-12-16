@@ -231,3 +231,16 @@ class Targeted(unittest.TestCase):
 
 
 if __name__ == '__main__': unittest.main()
+
+
+class OtherCoverTest(unittest.TestCase):   # Elden Ring Tarnished Edition: the profile's single-stage cover came from another tool; only those rows differ
+    def test_only_the_cover_differs(self):
+        have = ['v1\tpA', 'v1\tpB', 'v2\tpA', 'v2\tpB', 'v9\tp9']
+        want = ['v1\tpX', 'v2\tpX', 'v9\tp9']
+        self.assertEqual(ss.other_cover(want, have, {'v1', 'v2'}, ['pA', 'pB']), ['pX'])
+
+    def test_another_difference_still_differs(self):
+        have = ['v1\tpA', 'v2\tpA', 'v9\tp9']
+        self.assertIsNone(ss.other_cover(['v1\tpX', 'v2\tpX', 'v9\tp8'], have, {'v1', 'v2'}, ['pA']))   # a real pair differs
+        self.assertIsNone(ss.other_cover(['v1\tpX', 'v2\tpY', 'v9\tp9'], have, {'v1', 'v2'}, ['pA']))   # no one cover in the profile
+        self.assertIsNone(ss.other_cover(['v1\tpX', 'v9\tp9'], have, {'v1', 'v2'}, ['pA']))   # a single-stage vertex shader the profile does not pair

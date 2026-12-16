@@ -1,0 +1,23 @@
+# Experimental only. No launch or shader validation on Android.
+# Display version from the package filename.
+title_id	0400F5802371E000
+program_id	0400F5802371E000
+name	ELDEN RING Tarnished Edition
+pad_layout	full
+build	v0	1.0.1	main=ae47a0f46afa8322153bc8541855a908	sdk=dac74593b6e47b63a30113fdb936cea9
+package	v0
+modules	main sdk
+mem_reserve	0x270000000
+mem_alias	0x10000000
+mem_stack	0x10000000
+app_pool	0x240000000
+sys_resource	0x0
+core_mask	0x3f
+romfs_marker	regulation.bin
+shader_groups	/shader/=shader
+shader_note	ELDEN RING Tarnished Edition experimental shader archive scan
+shader_versions	v131072
+mem_used	0x5600000
+# Use the host's adjustable presentation limiter without changing resolution or game code.
+fps_limit	60
+fps_limit_present	1

@@ -60,7 +60,7 @@ cp /usr/share/licenses/spirv-tools*/LICENSE "$S/LICENSE" 2>/dev/null || true
 # liber_dcx.so: Elden Ring's Kraken shader archives for Prepare (shader_split.py er_decode; AppRun exports DM_ER_DCX_LIB): built here, where the compiler is,
 # as ArmadaOS itself has none outside the toolbox
 O="$ROOT/dm/third_party/ooz"; mkdir -p "$APPDIR/usr/lib/er_dcx"
-clang++ -shared -fPIC -O2 -g0 -fno-strict-aliasing -fwrapv -fno-strict-overflow -fvisibility=hidden -w -static-libstdc++ -I"$O" "$O/kraken.cpp" "$O/er_dcx.cpp" \
+clang++ -shared -fPIC -O2 -g0 -fno-strict-aliasing -fwrapv -fno-strict-overflow -fvisibility=hidden -w -nostdlib++ -Wl,--no-undefined -I"$O" "$O/kraken.cpp" "$O/er_dcx.cpp" -lc -lm \
   -o "$APPDIR/usr/lib/er_dcx/liber_dcx.so" || echo "[RED] liber_dcx.so did not build: Elden Ring cannot be prepared with this image"
 cp "$HERE/AppRun" "$APPDIR/AppRun"; chmod +x "$APPDIR/AppRun"
 cp "$HERE/asterwake.desktop" "$APPDIR/"

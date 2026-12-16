@@ -18,7 +18,7 @@ class Placeholder(unittest.TestCase):
         #include <stdint.h>
         #include <string.h>
         #include "dm/gfx/nvn/include/nvn.h"
-        #include "dm/gfx/nvn/dmsh_abi_vk.h"
+        #include "dm/gfx/vk_android/vka_bind.h"
         typedef uintptr_t VkImageView;
         typedef int VkFormat;
         typedef int VkImageViewType;
@@ -74,6 +74,7 @@ class Placeholder(unittest.TestCase):
                     }
             assert(wrong_format == 0 && made == 6);
             assert(!placeholder(0, 0));
+            assert(!placeholder(1 | DMSH_VK_DIM_SINT | DMSH_VK_DIM_UINT, 1));
             assert(!placeholder(1 | DMSH_VK_DIM_MS, 0));
             assert(made == 6);
             return 0;

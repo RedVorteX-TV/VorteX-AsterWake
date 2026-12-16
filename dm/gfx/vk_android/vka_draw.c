@@ -180,7 +180,7 @@ int vka_state_op(vka_dstate *d, uint32_t op, const void *a) {
     case OP_VP_SWIZZLE: { const p_vp_swizzle *b = a; if (b->first >= 0 && b->first + b->n <= 16) memcpy(d->vp_sw[b->first], b->sw, 4 * (size_t)b->n); break; }
     case OP_BLEND_COLOR: memcpy(d->blend_color, ((const p_blend_color *)a)->rgba, 16); break;
     case OP_ALPHA_REF: d->alpha_ref = ((const p_alpha_ref *)a)->ref; break;
-    case OP_PUSH_CONST: { const p_push_const *b = a; if ((uint32_t)b->offset + b->size <= DMSH_PUSH_SIZE) { memcpy(d->b.push[b->compute ? 1 : 0] + b->offset, b->data, b->size); d->s_push = vka_stamp(); } break; }
+    case OP_PUSH_CONST: { const p_push_const *b = a; if (nvn_push_write(&d->b.push, b->compute, b->offset, b->data, b->size)) d->s_push = vka_stamp(); break; }
     case OP_TF_BIND: break;
     case OP_TF_STATE: { const p_tf_state *b = a; d->tf_on = b->what == 0 || b->what == 3; break; }
     case OP_PRIM_RESTART: d->restart = *(const p_prim_restart *)a; break;
@@ -1104,8 +1104,9 @@ static int res_word(const vka_bstate *s, const vka_res *r, int n, int binding, i
         if (r[i].binding != binding || word < 0) continue;
         if (r[i].what == VKA_R_BUF) return (!r[i].size || (uint64_t)word * 4 + 4 <= r[i].size) && cpu_read(r[i].addr + (uint64_t)word * 4, v, 4);
         if (r[i].what == VKA_R_DRV) {
-            static uint8_t seg[DMSH_DRV_SIZE > DMSH_PUSH_SIZE ? DMSH_DRV_SIZE : DMSH_PUSH_SIZE];
-            size_t sz = vka_drv_size(r[i].bank); if ((size_t)word * 4 + 4 > sz) return 0;
+            _Static_assert(sizeof s->push.graphics <= DMSH_DRV_SIZE, "push blocks fit the driver segment");
+            static uint8_t seg[DMSH_DRV_SIZE];
+            size_t sz = vka_drv_size(1, r[i].bank); if ((size_t)word * 4 + 4 > sz) return 0;
             vka_drv_fill(s, 1, r[i].bank, 0, seg); memcpy(v, seg + (size_t)word * 4, 4); return 1;
         }
         return 0;
@@ -1477,7 +1478,7 @@ static void drv_key(const vka_dstate *d, int st, int bi_, int pool, uint64_t k[3
 void vka_drv_fill_stage(const vka_bstate *, int, int, int, uint8_t *, int);
 static int drv_seg(const vka_dstate *d, int st, int bank, int pool, VkDescriptorBufferInfo *bi, c0_at *c0) {
     if (bank == 2) d = stage_bindings(d, st);
-    size_t sz = vka_drv_size(bank); vka_span s;
+    size_t sz = vka_drv_size(st, bank); vka_span s;
     // One memo slot per segment kind: c0, c2 and the push bank. Any other driver bank (an all-zero c17-style read of DMSH_DRV_SIZE bytes) takes the fill below: sharing
     // the push bank's slot, an all-zero push block matched it and the 0x100-byte span was bound with a 0xA00-byte range (other draws' scratch, or past the buffer)
     int bi_ = bank == 0 ? 0 : bank == 2 ? 1 : bank == DMSH_PUSH_BANK ? 2 : -1;
@@ -1563,6 +1564,7 @@ static VkFormat placeholder_format(uint8_t dim) {
     return dim & DMSH_VK_DIM_SINT ? VK_FORMAT_R8G8B8A8_SINT : dim & DMSH_VK_DIM_UINT ? VK_FORMAT_R8G8B8A8_UINT : VK_FORMAT_R8G8B8A8_UNORM;
 }
 VkImageView placeholder(uint8_t dim, int storage) {
+    if (vka_r64_image(dim)) return VK_NULL_HANDLE;   // no R64ui placeholder
     static vka_img *images[3][3]; static VkImageView cache[3][7][3];   // shape and numeric class each own their image
     int cls = dim & DMSH_VK_DIM_SINT ? 1 : dim & DMSH_VK_DIM_UINT ? 2 : 0, d = dim & DMSH_VK_DIM_MASK, a = (dim & DMSH_VK_DIM_ARRAY) != 0;
     if ((dim & DMSH_VK_DIM_MS) || d == 0) return VK_NULL_HANDLE;   // 1D shapes: the replay makes no 1D images (vka_tex.c img_create) and the translator declares none
@@ -1718,7 +1720,7 @@ static inline __attribute__((always_inline)) int stage_write_descriptors(const v
                 if (st == 1 && sh->key == 0x83be3c3da53308caULL && r[i].binding == 257 && r[i].bank == 0) {
                     int mode = VKA_ENV("DM_VK_KIRBY_TILE_LIGHTS", 0);
                     if (mode == 1 || mode == 2) {
-                        size_t size = vka_drv_size(0);
+                        size_t size = vka_drv_size(st, 0);
                         vka_span copy;
                         if (vka_scratch(size, V.ub_align, &copy)) {
                             vka_drv_fill(&d->b, st, 0, pool, copy.ptr);
@@ -2074,6 +2076,13 @@ static int bind_sets(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], cons
     if (any_pool && bp == VK_PIPELINE_BIND_POINT_COMPUTE && (hlog || VKA_ENV("DM_VK_POOL_HANDLES", 1))) {   // its uniform buffers' handles: images made before it reads them (vka_tex.c "Handle tables")
         static uint64_t seen[16][3]; static int sk; uint64_t fr = vka_frame();
         for (int i = 0; i < g_wk.n[5]; i++) { const vka_res *x = &g_wk.r[5][i];
+            if (x->what == VKA_R_DRV && x->bank == DMSH_PUSH_BANK && x->desc == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) {   // handles the game pushes (NVN2 compute): in the state, not in memory
+                static uint32_t pw[sizeof d->b.push.compute / 4];
+                memcpy(pw, d->b.push.compute, sizeof pw);
+                if (hlog) vka_tex_handle_log(pw, sizeof pw / 4, sh[5]->key, (int)x->binding);
+                if (VKA_ENV("DM_VK_POOL_HANDLES", 1)) vka_tex_handle_prefetch(g_cb, pw, sizeof pw / 4);
+                continue;
+            }
             if (x->what != VKA_R_BUF || x->desc != VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER || !x->addr || !x->size || x->size > 65536) continue;
             int dup = 0; for (int k = 0; k < 16 && !dup; k++) dup = seen[k][0] == x->addr && seen[k][1] == x->size && seen[k][2] == fr;   // (once a frame per buffer: a pass's dispatches share it)
             if (dup && !hlog) continue;

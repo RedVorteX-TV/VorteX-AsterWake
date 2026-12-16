@@ -30,7 +30,7 @@ CAPS = {1: 'Shader', 2: 'Geometry', 3: 'Tessellation', 25: 'ImageGatherExtended'
         68: 'GroupNonUniformQuad', 4423: 'SubgroupBallotKHR', 4431: 'SubgroupVoteKHR', 5251: 'GeometryShaderPassthroughNV', 5254: 'ShaderViewportIndexLayerEXT',
         5255: 'ShaderViewportMaskNV', 5347: 'PhysicalStorageBufferAddresses', 5363: 'FragmentShaderSampleInterlockEXT', 5372: 'FragmentShaderShadingRateInterlockEXT',
         5378: 'FragmentShaderPixelInterlockEXT', 5379: 'DemoteToHelperInvocation', 6022: 'CooperativeMatrixKHR', 6033: 'AtomicFloat32AddEXT',
-        5013: 'ImageGatherBiasLodAMD', 5568: 'IntegerFunctions2INTEL', 5283: 'MeshShadingEXT'}
+        5016: 'Int64ImageEXT', 5013: 'ImageGatherBiasLodAMD', 5568: 'IntegerFunctions2INTEL', 5283: 'MeshShadingEXT'}
 
 
 def string_at(words, i):
@@ -208,7 +208,7 @@ class Module:
         return u
 
 
-def pool_ubo_textures(m):
+def pool_ubo_textures(m, push_bank=None):
     """BindlessToArray lowers a dynamic guest UBO handle to min(2 * vec + (lane >> 1), 31). That table
     covers only 256 bytes. Recover the original vec4 and lane from that expression and read the handle
     at its actual address, even when it is in the high word. Leave every other descriptor form alone."""
@@ -220,9 +220,9 @@ def pool_ubo_textures(m):
             continue
         stage, slots, handle = match[1], int(match[2]), int(match[3], 16)
         bank, sampler_bank = slots & 0xffff, (slots >> 16) - 1
-        if not 3 <= bank <= 16 or handle & 0x3fff:
+        if (not 3 <= bank <= 16 and bank != push_bank) or handle & 0x3fff:
             continue
-        split = handle >> 28 == 1 and (sampler_bank == 2 or 3 <= sampler_bank <= 16)
+        split = handle >> 28 == 1 and (sampler_bank in (2, push_bank) or 3 <= sampler_bank <= 16)
         if not (split or (handle == 0 and slots == bank)):
             continue
         tables[r['id']] = (stage, bank, sampler_bank if split else None, (handle >> 14) & 0x3fff)
@@ -660,6 +660,78 @@ INTERLOCK_OPS, INTERLOCK_MODES = {5364, 5365}, {5366, 5367, 5368, 5369, 5370, 53
 def subgroup_used(m):
     return any(x[0] & 0xffff in SUBGROUP_OPS for x in m.ins) or any(d.get(DEC_BUILTIN, [None])[0] in SUBGROUP_BUILTINS for d in m.decos.values()) or \
         any(x[0] & 0xffff == OP_MEMBER_DECORATE and x[3] == DEC_BUILTIN and x[4] in SUBGROUP_BUILTINS for x in m.ins)
+
+
+def wide_image_atomics(m):
+    """Fold the translator's discarded Rg32ui reduction marker into a single R64ui atomic.
+    The two unsigned operations encode low and high halves. Their bounds check stays in place.
+    Only the marked variables change type, even when another image shares the original type."""
+    images = {i for i, x in m.types.items() if x[0] & 0xffff == OP_TYPE_IMAGE and x[7:9] == [2, 35] and m.int_type(x[2]) == (32, 0)}
+    if not images: return 0
+    candidates = {v: m.pointee(p)[1] for v, (p, sc) in m.vars.items() if sc == SC_UNIFORM_CONSTANT and m.pointee(p)[1] in images}
+    pairs = {}
+    for i, x in enumerate(m.ins):
+        if x[0] & 0xffff != OP_IMAGE_TEXEL_POINTER or x[3] not in candidates: continue
+        a, b = m.ins[i+1:i+3]
+        if (a[0] & 0xffff not in (237, 239) or len(a) != 7 or a[:2] != b[:2] or a[3:6] != b[3:6] or
+                a[3] != x[2] or m.int_type(a[1]) != (32, 0)):
+            raise ValueError('unpaired wide image atomic')
+        pairs[x[2]] = (x, a, b)
+    if not pairs: return 0
+    targets = {x[3] for x, _, _ in pairs.values()}
+    # Reject other uses of the image, pointer or either discarded result. A size query
+    # through OpLoad is the translator's guard. Counting includes each result definition.
+    refs = collections.Counter()
+    body = False
+    for x in m.ins:
+        if x[0] & 0xffff == OP_FUNCTION: body = True
+        if not body: continue
+        refs.update(maybe_ids(x))
+    queries = collections.Counter(x[3] for x in m.ins if x[0] & 0xffff == 104)  # OpImageQuerySize
+    allowed = collections.Counter(x[3] for x, _, _ in pairs.values())
+    for x in m.ins:
+        if x[0] & 0xffff == OP_LOAD and x[3] in targets:
+            if refs[x[2]] != 1 + queries[x[2]]: raise ValueError('mixed use of wide atomic image')
+            allowed[x[3]] += 1
+    if any(refs[v] != allowed[v] for v in targets): raise ValueError('indirect use of wide atomic image')
+    if any(refs[x[2]] != 3 or refs[a[2]] != 1 or refs[b[2]] != 1 for x, a, b in pairs.values()):
+        raise ValueError('wide reduction pointer or result reused')
+
+    u64 = m.add_type(OP_TYPE_INT, 64, 0)
+    ptr = m.add_type(OP_TYPE_POINTER, 11, u64)  # Image
+    changed = {}
+    for v in sorted(targets):
+        image = m.types[candidates[v]]
+        t = m.add_type(OP_TYPE_IMAGE, u64, *image[3:8], 40)  # R64ui
+        changed[v] = (t, m.add_type(OP_TYPE_POINTER, SC_UNIFORM_CONSTANT, t))
+    vec = m.add_type(OP_TYPE_VECTOR, m.find_type(OP_TYPE_INT, 32, 0), 2)
+    # Move just the changed globals behind their new type declarations.
+    out, globals_ = [], []
+    for x in m.ins:
+        op = x[0] & 0xffff
+        if op == OP_VARIABLE and x[2] in targets:
+            x[1] = changed[x[2]][1]
+            globals_.append(x)
+            continue
+        if op == OP_FUNCTION and globals_:
+            out.extend(globals_)
+            globals_.clear()
+        if op == OP_LOAD and x[3] in targets: x[1] = changed[x[3]][0]
+        if op == OP_IMAGE_TEXEL_POINTER and x[2] in pairs:
+            _, a, b = pairs[x[2]]
+            x[1] = ptr
+            words, value = m.new_id(), m.new_id()
+            out.extend([x, [5 << 16 | 80, vec, words, a[6], b[6]], [4 << 16 | OP_BITCAST, u64, value, words],
+                        [a[0], u64, a[2], *a[3:6], value]])
+        elif op not in (237, 239) or x[3] not in pairs: out.append(x)
+    out[:0] = [[2 << 16 | OP_CAPABILITY, c] for c in (11, 12, 5016) if c not in m.caps]
+    ext = 'SPV_EXT_shader_image_int64'
+    if ext not in m.exts:
+        words = lit_string(ext)
+        out.insert(next(i for i, x in enumerate(out) if x[0] & 0xffff != OP_CAPABILITY), [(1 + len(words)) << 16 | OP_EXTENSION, *words])
+    m.ins = out
+    m.index()
+    return len(pairs)
 
 
 def strip_unused_caps(m):

@@ -407,7 +407,7 @@ POOL_SUFFIX = '_cb0_40000000'   # a handle traced to no slot indexes the pools b
 
 def sampler_half(name, ut=None):
     """The sampler of a texture name, as dmsh_build.py reflect gives the MSL <name>Smplr member: (kind, reg, off)"""
-    ut = ut or NS['decode_ubo_tex'](name)
+    ut = ut or NS['decode_ubo_tex'](name, push=True)
     if ut and ut[1][0] == 'c2': return abi.KIND_SAMP, ut[1][1], 0
     if ut: return (abi.KIND_SAMP_ID, ut[1][1], 0) if ut[1][0] == 'id' else (abi.KIND_SAMP_UBO, ut[1][0], ut[1][1])
     d = NS['decode_tex'](name)
@@ -424,7 +424,7 @@ def ubo_img(nm):
     mm = re.match(r'[a-z]+_i\w*?_cb(\d+)_([0-9A-F]+)', nm)
     if not mm: return None
     bank, h = int(mm.group(1)), int(mm.group(2), 16)
-    return (bank - 3, (h & 0x3fff) * 4) if 3 <= bank <= 16 and h >> 28 == 0 else None
+    return (bank - 3, (h & 0x3fff) * 4) if (3 <= bank <= 16 or bank == abi.PUSH_BANK) and h >> 28 == 0 else None
 
 
 def classify(stage, r, res, m):
@@ -442,7 +442,7 @@ def classify(stage, r, res, m):
     elif texlike and nm.endswith(POOL_SUFFIX) and (r['count'] == 0 or r['count'] >= 33):
         e.update(kind=abi.KIND_SAMP_POOL if desc == spv.VK_SAMPLER else abi.KIND_TEX_POOL)
         if desc not in (spv.VK_SAMPLER, spv.VK_SAMPLED_IMAGE): e['kind'] = abi.KIND_UNKNOWN   # a pool of combined or storage images: not in the ABI
-    elif texlike and (ut := NS['decode_ubo_tex'](nm, c2_sampler=desc in (spv.VK_COMBINED, spv.VK_SAMPLED_IMAGE, spv.VK_SAMPLER))):
+    elif texlike and (ut := NS['decode_ubo_tex'](nm, push=True, c2_sampler=desc in (spv.VK_COMBINED, spv.VK_SAMPLED_IMAGE, spv.VK_SAMPLER))):
         if desc == spv.VK_SAMPLER: e['kind'], e['reg'], e['off'] = sampler_half(nm, ut)
         elif desc == spv.VK_UNIFORM_TEXEL: e['kind'] = abi.KIND_UNKNOWN   # a bindless buffer texture: not implemented in the replay (as on Metal)
         else: e.update(kind=abi.KIND_TEX_UBO, reg=ut[0][0], off=ut[0][1])
@@ -472,7 +472,7 @@ def classify(stage, r, res, m):
         if raw:
             banks, handle = int(raw[1]), int(raw[2], 16)
             slot = (banks >> 16) - 4
-            if banks & 0xffff == 2 and 0 <= slot < 14:
+            if banks & 0xffff == 2 and (0 <= slot < 14 or slot == abi.PUSH_BANK - 3):
                 off = ((handle >> 14) & 0x3fff) * 4
                 texture_off = (handle & 0x3fff) * 4
                 if desc == spv.VK_SAMPLER:
@@ -511,7 +511,9 @@ def dim_byte(d):
     if d['array']: v |= VK['DIM_ARRAY']
     if d['ms']: v |= VK['DIM_MS']
     if d['depth']: v |= VK['DIM_DEPTH']
-    if d['type']: v |= VK['DIM_SINT'] if d['type'][1] else VK['DIM_UINT']
+    # Both numeric bits together are reserved for unsigned 64-bit storage images.
+    if d['type'] and tuple(d['type']) == (64, 0): v |= VK['DIM_UINT'] | VK['DIM_SINT']
+    elif d['type']: v |= VK['DIM_SINT'] if d['type'][1] else VK['DIM_UINT']
     return v
 
 
@@ -643,6 +645,8 @@ def finish(key, w, job, c1):
             if rx.returncode or not os.path.exists(sp): return 'translation failed', ('integer-input retranslation: ' + rx.stderr.strip())[:160], None
             res = json.load(open(os.path.join(w, key + '.res.json'))); m = spv.Module(open(sp, 'rb').read())
     vcull = stage == 'gs' and spv.private_viewport_mask(m)   # before strip_unused_caps: the capability goes with the output
+    try: spv.wide_image_atomics(m)
+    except ValueError as e: return 'wide image atomic failed', str(e)[:160], None
     dropped = spv.strip_unused_caps(m)
     added = spv.formatless_storage_caps(m)
     n_precise = spv.precise_minmax(m)
@@ -653,7 +657,7 @@ def finish(key, w, job, c1):
     # returns a load of the Function variable its parameter was stored to, not the parameter, and the pass matched none (Pokopia's af8f64d9f5542ef2: 0 calls replaced, 5,224 after)
     spv.scale_identity(m)
     if not hmma: spv.loop_pool_search(m)   # the raw helpers' pool table search one loop of one step (vk_android_spv.py loop_pool_search)
-    spv.pool_ubo_textures(m)   # preserve the dynamic UBO handle before the descriptor layout is assigned
+    spv.pool_ubo_textures(m, abi.PUSH_BANK)   # preserve the dynamic UBO handle before the descriptor layout is assigned
     binds = [classify(stage, r, res, m) for r in m.resources()]
     storage_slots(stage, binds, res)
     try: place(stage, binds, m)

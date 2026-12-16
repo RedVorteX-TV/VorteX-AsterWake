@@ -478,7 +478,13 @@ static int vl_bytes(VkFormat v) {   // bytes per texel of an uncompressed colour
     }
     return 0;
 }
-static int vl_pair_ok(VkFormat a, VkFormat b) { int n = vl_bytes(a); return n && a != b && n == vl_bytes(b); }
+static int vl_pair_ok(VkFormat a, VkFormat b) {
+    int n = vl_bytes(a);
+    // A wide reduction views two 32-bit words as a single atomic texel. R64_UINT is a Vulkan-only view format,
+    // so it has no NVN texture entry. Check the current device when loading a pair saved on another driver too.
+    if (b == VK_FORMAT_R64_UINT) return V.image_atomic64 && n == 8;
+    return n && a != b && n == vl_bytes(b);
+}
 static void vl_save(void) {   // caller holds g_vlmu
     if (!g_vl_path[0]) return;
     char tmp[1100]; snprintf(tmp, sizeof tmp, "%s.%d.tmp", g_vl_path, (int)getpid());
@@ -3136,6 +3142,7 @@ static VkImageView image_view(vka_img *im, VkFormat fmt, VkImageViewType type, V
     // leaves storage out; a view in another format that has it (R32_UINT over RGB9E5, R11G11B10 or RGBA8, bound as a shader image) keeps it (vka_fmtlist.h vkfl_view_usage)
     _Static_assert(VKFL_USAGE_STORAGE == VK_IMAGE_USAGE_STORAGE_BIT && VKFL_FEAT_STORAGE_IMAGE == VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT, "vka_fmtlist.h usage bits");
     VkImageViewUsageCreateInfo vu = {VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO, .usage = vkfl_view_usage(im->usage, feats(fmt))};
+    if (fmt == VK_FORMAT_R64_UINT) vu.usage &= VK_IMAGE_USAGE_STORAGE_BIT;   // the atomic view needs no sampling or attachment support
     VkImageViewCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .pNext = vu.usage != im->usage ? &vu : NULL, .image = im->img, .viewType = type, .format = fmt, .components = *swz, .subresourceRange = {asp, level, nlevels, layer, nlayers}};
     VkImageView view = VK_NULL_HANDLE; VkResult r = vk.vkCreateImageView(V.dev, &ci, NULL, &view);
     if (r) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("image view of serial %llu format %d type %d levels %u+%u layers %u+%u: %d", (unsigned long long)im->serial, fmt, type, level, nlevels, layer, nlayers, r); }
@@ -4391,9 +4398,10 @@ VkImageView vka_tex_sampled_view_rec(int id, VkCommandBuffer cb, uint8_t dim, Vk
     if (!v) *fmt = VK_FORMAT_UNDEFINED;
     return v;
 }
+static int tex_id_pending(int id, uint8_t dim);
 int vka_tex_id_pending_rec(int id, uint8_t dim) {   // 0 at once when the memo holds the ID (its image was made)
     if (id > 0 && id < (1 << 20) && VKA_ENV("DM_VK_TEX_MEMO", 1) && vm_hit(vm_slot(id, dim), id, dim)) return 0;
-    return vka_tex_id_pending(id);
+    return tex_id_pending(id, dim);
 }
 VkSampler vka_samp_id_rec(int id) {
     if (id <= 0 || id >= 4096 * 4 || !g_sver || !VKA_ENV("DM_VK_TEX_MEMO", 1)) return vka_samp_id(id);
@@ -4554,7 +4562,12 @@ static VkImageView id_view(int id, VkCommandBuffer cb, uint8_t dim, int storage,
     vka_fmt vf = view_fmt(&e, im);
     int want = dim & DMSH_VK_DIM_SINT ? 2 : dim & DMSH_VK_DIM_UINT ? 1 : 0, have = vf.kind == 1 ? 1 : vf.kind == 2 ? 2 : 0;
     VkFormat ovr = VK_FORMAT_UNDEFINED;
-    if (force) {   // (vka_tex_id_view_bits: a colour format of 4-byte texels)
+    if (vka_r64_image(dim)) {
+        if (!storage || !V.image_atomic64 || vf.bw != 1 || vf.bh != 1 || vf.bpb != 8 || im->aspect != VK_IMAGE_ASPECT_COLOR_BIT) {
+            pthread_mutex_lock(&g_tmu); im_unhold_locked(im); pthread_mutex_unlock(&g_tmu); return VK_NULL_HANDLE;
+        }
+        ovr = VK_FORMAT_R64_UINT;
+    } else if (force) {   // (vka_tex_id_view_bits: a colour format of 4-byte texels)
         if (vf.bw != 1 || vf.bh != 1 || vf.bpb != 4 || im->aspect != VK_IMAGE_ASPECT_COLOR_BIT) { pthread_mutex_lock(&g_tmu); im_unhold_locked(im); pthread_mutex_unlock(&g_tmu); return VK_NULL_HANDLE; }
         ovr = force;
     } else if (want != have && !(vf.kind >= 3 && want == 0)) {
@@ -4737,13 +4750,24 @@ int vka_tex_id_storage_pending(int id) {
     pthread_mutex_unlock(&g_tmu);
     return r;
 }
-int vka_tex_id_pending(int id) {
+static int tex_id_pending(int id, uint8_t dim) {
     pthread_mutex_lock(&g_tmu);
     const treg_ent *te = direct_texture(id);
-    int r = id > 0 && te && te->t.serial && (te->t.d.target != NVN_TEXTURE_TARGET_BUFFER || !VKA_ENV("DM_VK_TBUF", 1)) && !map_get(te->t.serial);   // (a buffer texture never gets an image here: vka_tbuf.c)
+    int r = 0;
+    if (id > 0 && te && te->t.serial && (te->t.d.target != NVN_TEXTURE_TARGET_BUFFER || !VKA_ENV("DM_VK_TBUF", 1))) {
+        smap_ent *e = map_get(te->t.serial);
+        r = !e;
+        // A first wide binding can remake even an existing storage image. Its copy must precede the render pass.
+        if (vka_r64_image(dim) && V.image_atomic64 && e && e->im) {
+            vka_img *im = e->im;
+            r = !img_lists(im, VK_FORMAT_R64_UINT) && im->f.bpb == 8 && !compressed(&im->f) &&
+                !im->par && !im->nkids && storage_able(im, VK_FORMAT_R64_UINT);
+        }
+    }
     pthread_mutex_unlock(&g_tmu);
     return r;
 }
+int vka_tex_id_pending(int id) { return tex_id_pending(id, 0); }
 VkSampler vka_samp_id(int id) {
     pthread_mutex_lock(&g_tmu);
     VkSampler s = VK_NULL_HANDLE;

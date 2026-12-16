@@ -18,6 +18,13 @@ uint64_t vka_c2_handle(const vka_bstate *s, int st, unsigned b) {
 }
 static uint64_t ubo_word(const vka_bstate *s, int st, int reg, unsigned off, unsigned n, vka_read_fn rd, void *ctx) {
     uint64_t v = 0;
+    // Handle offsets use the same c[3 + slot] numbering for pushed tables.
+    if (reg == DMSH_PUSH_BANK - 3) {
+        unsigned size = nvn_push_size(st == 5);
+        if (off <= size && n <= size - off && n <= sizeof v)
+            memcpy(&v, (st == 5 ? s->push.compute : s->push.graphics) + off, n);
+        return v;
+    }
     if (reg < 0 || reg >= 16 || !s->ubo[st][reg].addr || !rd) return 0;
     if (s->ubo[st][reg].size && off + n > s->ubo[st][reg].size) return 0;
     if (!rd(ctx, s->ubo[st][reg].addr + off, &v, n)) return 0;
@@ -237,7 +244,7 @@ static void c0_sample_rows(uint8_t *d, uint32_t samples) {
     memcpy(d + DMSH_C0_SAMPLE_TABLE, pos[l], DMSH_C0_SAMPLE_BYTES); memcpy(d + DMSH_C0_SAMPLE_INFO, info, sizeof info);
 }
 
-size_t vka_drv_size(int bank) { return bank == DMSH_PUSH_BANK ? DMSH_PUSH_SIZE : DMSH_DRV_SIZE; }
+size_t vka_drv_size(int st, int bank) { return bank == DMSH_PUSH_BANK ? nvn_push_size(st == 5) : DMSH_DRV_SIZE; }
 static inline __attribute__((always_inline)) void driver_c2(const vka_bstate *s, int st, int pool, uint8_t *d, enum direct_layout layout) {
     // A shader that reads the pools indexes them with the IDs it reads, which are the bound pool's own: its c2 holds the handles as the game bound them, without the bases
     const uint64_t *tx = s->tex[st], *im = s->img[st];
@@ -250,7 +257,7 @@ static inline __attribute__((always_inline)) void driver_c2(const vka_bstate *s,
     for (int r = 0; r < DMSH_C2_SEP_SLOTS; r++) { uint64_t h = s->samp[st][r]; uint32_t v = driver_handle(s, h, pool, layout); memcpy(d + DMSH_C2_SAMP + DMSH_C2_ROW * r, &v, 4); }
 }
 void vka_drv_fill_stage(const vka_bstate *s, int st, int bank, int pool, uint8_t *d, int all_local) {
-    if (bank == DMSH_PUSH_BANK) { memcpy(d, s->push[st == 5], DMSH_PUSH_SIZE); return; }
+    if (bank == DMSH_PUSH_BANK) { memcpy(d, st == 5 ? s->push.compute : s->push.graphics, nvn_push_size(st == 5)); return; }
     memset(d, 0, DMSH_DRV_SIZE);
     if (bank == 0) {
         int base = c0_ssbo_base(st);

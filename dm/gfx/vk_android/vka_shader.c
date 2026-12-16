@@ -604,6 +604,16 @@ static void fs_nan_zero(uint64_t key, uint32_t **w, size_t *nb) {
 // profile names in fs_nan_zero has its colour outputs made finite here for the same reason (fs_nan_zero)
 static uint32_t *lib_words(const vka_shlib *L, const dmsh_vk_entry *e, const dmsh_vk_module *m, size_t *nb, char *err, size_t errn) {
     uint32_t *w = vka_shlib_spirv(L, m, nb, err, errn);
+    // Refuse only modules declaring Int64ImageEXT. Ordinary modules and buffer
+    // address lowering remain available on devices without 64-bit image atomics.
+    if (w && !V.image_atomic64) {
+        for (size_t i = 5; i + 1 < *nb / 4 && w[i] == ((2u << 16) | 17u); i += 2) {
+            if (w[i + 1] != 5016) continue;
+            snprintf(err, errn, "shader requires VK_EXT_shader_image_atomic_int64 and R64_UINT storage atomics");
+            free(w);
+            return NULL;
+        }
+    }
     if (w && e && e->stage == DMSH_VK_STAGE_FS && fs_nan_zero_key(e->key)) fs_nan_zero(e->key, &w, nb);
     if (w && V.memu && e && e->stage == DMSH_VK_STAGE_FS && (e->flags & DMSH_VK_F_MESH_PRIM)) {
         size_t on = 0; char e2[160]; uint32_t *o = vka_memu_fs_flat(w, *nb / 4, &on, e2, sizeof e2);

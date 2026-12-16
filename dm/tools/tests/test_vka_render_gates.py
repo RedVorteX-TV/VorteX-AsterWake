@@ -177,6 +177,7 @@ int main(void) {
         bank, handle = 2 | 11 << 16, 2 << 28 | 8 << 14 | 0x5a
         combined = record(spv.VK_COMBINED, bank, handle)
         separate = record(spv.VK_SAMPLER, bank, handle)
+        self.assertEqual(record(spv.VK_SAMPLER, 2 | (abi.PUSH_BANK + 1) << 16, handle)['reg'], abi.PUSH_BANK - 3)
         self.assertEqual((combined['kind'], combined['reg'], combined['off']), (abi.KIND_TEX_C2A, 128, 0x168))
         self.assertEqual(separate['soff'], 0x168)
         self.assertEqual((combined['skind'], combined['sreg'], combined['soff'], combined['flags']),

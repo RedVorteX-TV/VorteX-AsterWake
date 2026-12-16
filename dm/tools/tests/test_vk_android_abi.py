@@ -393,6 +393,15 @@ class Rewrites(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             return subprocess.run(['spirv-dis', str(p)], capture_output=True, text=True).stdout if shutil.which('spirv-dis') else ''
 
+    def test_pushed_table_reads_rebased_handle(self):
+        m = self.module(DYNAMIC_UBO.replace('cb4_0', 'cb24_0').replace('cb196612_', 'cb196632_'))
+        self.assertEqual(spv.pool_ubo_textures(m, abi.PUSH_BANK), 2)
+        self.valid(m)
+        bank = next(r['id'] for r in m.resources() if r['name'] == 'cp_c24')
+        words = [tuple(m.consts[i][1][0] for i in x[4:]) for x in m.ins
+                 if x[0] & 0xffff == spv.OP_ACCESS_CHAIN and x[3] == bank]
+        self.assertEqual(words, [(0, 19, 3), (0, 19, 3)])   # byte 316 in the second compute block
+
     def test_dynamic_ubo_reads_original_words(self):
         m = self.module(DYNAMIC_UBO)
         self.valid(m)

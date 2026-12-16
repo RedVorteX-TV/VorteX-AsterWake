@@ -513,10 +513,13 @@ def job_for(key, name, rec, w):
         c1 = dmsh_ampere.c1_segment(rec[ci:], code)
         code = code[:dmsh_ampere.inst_len(rec[ci:])]
         extra['arch'] = 'sm86'
-        # compute lays out its driver constants in c[0] per shader: the control section gives its push constants' words (+0xa9), counts its uniform buffer, storage
+        # compute lays out its driver constants in c[0] per shader: the control section gives both push blocks' word counts (+0xa9, +0xaa), counts its uniform buffer, storage
         # buffer, texture, separate texture and separate sampler entries (+0xb1, +0xb2, +0xb3, +0xb4, +0xb5; images, +0xb6, come last) and gives the size (+0xba);
         # the translator maps them to c[24] and NVN's fixed tables (InstEmitAmpere.cs AMapC0). Graphics keeps NVN's tables
-        if stage == 'cs': extra['nvn2_cs'] = [rec[ci + 0xb1], rec[ci + 0xb2], rec[ci + 0xb3], struct.unpack_from('<H', rec, ci + 0xba)[0], rec[ci + 0xa9] * 4, rec[ci + 0xb4], rec[ci + 0xb5]]
+        if stage == 'cs': extra['nvn2_cs'] = [rec[ci + 0xb1], rec[ci + 0xb2], rec[ci + 0xb3], struct.unpack_from('<H', rec, ci + 0xba)[0], rec[ci + 0xa9] * 4, rec[ci + 0xb4], rec[ci + 0xb5], rec[ci + 0xaa] * 4]
+        else:
+            # Block zero is shared. The next five graphics blocks are the stages' own buffer tables.
+            extra['stage_bank'] = {'vs': 25, 'ts': 25, 'hs': 26, 'ms': 26, 'ds': 27, 'gs': 28, 'ps': 29}[stage]
     else:
         c1o, c1t = struct.unpack_from('<2I', rec, ci + 0x700)   # control segment +0x700: c1 relative to the start of the instruction area, +0x704: total length of the instruction area (c1 = what lies between the two; lengths across the whole library are 0 / 256 / 512 / 768)
         c1 = rec[0x38 + c1o:0x38 + c1t]
@@ -670,7 +673,7 @@ def const_sampler(name):
     h = int(m.group(2), 16)
     return (h >> 14) & 0x3fff if h >> 28 == 3 else None
 
-def decode_ubo_tex(name, c2_sampler=True):
+def decode_ubo_tex(name, c2_sampler=True, push=False):
     """Bindless texture: the handle is written by the game into its own uniform buffer (fp_t_cb7_2A = c[7] word 0x2A). Returns (texture: (uniform slot, byte offset), sampler: (slot, offset));
     handle type 0 = combined handle (one 32-bit word: low 20 bits texture ID, high 12 bits sampler ID), 1 = the sampler handle is in another word (its slot is the high 16 bits of slots − 1). This game's whole library uses only type 0 (1850 shaders)
     Type 3: the sampler is a constant ID (Monster Hunter Rise: a texture handle at c[5] word 0x28 with sampler 0x104); the sampler part is then ('id', ID). A separate sampler in c2 gives ('c2', slot) for sampled textures."""
@@ -679,12 +682,13 @@ def decode_ubo_tex(name, c2_sampler=True):
     slots, h = int(m.group(1)), int(m.group(2), 16)
     tb = slots & 0xffff; sb = (slots >> 16) - 1 if slots >> 16 else tb
     o0, o1, ty = h & 0x3fff, (h >> 14) & 0x3fff, h >> 28
-    if ty == 1 and 3 <= tb <= 16 and sb == 2 and c2_sampler:
+    def valid(bank): return 3 <= bank <= 16 or (push and bank == abi.PUSH_BANK)
+    if ty == 1 and valid(tb) and sb == 2 and c2_sampler:
         # Only the second word addresses the separate sampler table. The first addresses the game UBO.
         slot, rem = divmod(o1 * 4 - abi.C2_SAMP, abi.C2_ROW)
         if rem == 0 and 0 <= slot < abi.C2_SEP_SLOTS:
             return (tb - 3, o0 * 4), ('c2', slot)
-    if not 3 <= tb <= 16 or ty not in (0, 1, 3) or (ty == 1 and not 3 <= sb <= 16): return None
+    if not valid(tb) or ty not in (0, 1, 3) or (ty == 1 and not valid(sb)): return None
     return (tb - 3, o0 * 4), (('id', o1) if ty == 3 else (sb - 3, o1 * 4) if ty else (tb - 3, o0 * 4))
 
 def c2_array(name, ty):

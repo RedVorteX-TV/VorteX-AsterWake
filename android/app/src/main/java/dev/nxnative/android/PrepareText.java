@@ -54,7 +54,7 @@ final class PrepareText {
      * A tool step (step: Job.STEP_TEXT's words) that ended with a non-zero exit code; lastRed: its log's last [RED] line (or null), log: the step's log file. The
      * kinds the tools report most (memory, storage, shaders that did not translate, a dump whose shaders are not the profile's) get a sentence of their own
      */
-    static Failure toolStopped(String step, int code, String lastRed, String log) {
+    static Failure toolStopped(String step, int code, String lastRed, String log, boolean generated) {
         String red = lastRed == null ? "" : lastRed.replaceFirst("^\\[RED\\]\\s*", "").trim();
         String detail = step + ": exit code " + code + (red.isEmpty() ? "" : "\n" + red) + (log == null ? "" : "\nLog: " + log);
         String what = step + " stopped.";
@@ -73,7 +73,7 @@ final class PrepareText {
         // the game's own decoder ended on a stream (Yoshi and the Mysterious Book: its nn::diag abort): Try anyway leaves that stream out and starts the decoder again
         if (red.contains("archive decoder service exited"))
             return new Failure(what + Words.s("prepare_the_game_s_decoder_stopped", " The game's own decoder stopped on part of your game. Tap Retry, or Try anyway to prepare without that part (it may not show)."), detail, FIX_ANYWAY);
-        if (red.contains("did not build: no library written"))
+        if (!generated && red.contains("did not build: no library written"))
             return new Failure(what + Words.s("prepare_some_shaders_could_not_be", " Some shaders could not be translated, so no shader library was made. Try anyway makes it without them (those parts may not show)."), detail, FIX_ANYWAY);
         if (red.contains("are not in the package"))
             return new Failure(what + Words.s("prepare_your_dump_s_shaders_are_2", " Your dump's shaders are not the ones this app expects for this game version. If you dumped the game again, tap Retry."), detail, FIX_RETRY);
@@ -87,13 +87,26 @@ final class PrepareText {
      */
     static final class StopReason {
         private static final Pattern EXCEPTION = Pattern.compile("^(?:[A-Za-z_][A-Za-z0-9_]*\\.)*[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception|Exit|Interrupt)(?::\\s.*)?$");
+        // Keep the failing keys and reasons with the final count when the player copies Details.
+        private static final Pattern EXAMPLE = Pattern.compile("^\\[RED\\] (?:translation|reflection|spirv-val) failed: [0-9]+ shaders, e\\.g\\. [0-9a-f]{16}: .*");
+        private final StringBuilder examples = new StringBuilder();
         private boolean inTrace;
         volatile String reason;   // read by the step once its Tail thread is done
 
         /** line: one trimmed log line; true when it is a [RED] line */
         boolean line(String line) {
-            if (line.startsWith("[RED] ")) { reason = line; inTrace = false; return true; }
-            if (line.startsWith("Traceback (most recent call last):")) inTrace = true;
+            if (line.startsWith("[RED] ")) {
+                inTrace = false;
+                reason = line;
+                if (EXAMPLE.matcher(line).matches()) {
+                    if (examples.length() < 1536) examples.append('\n').append(line, 6, Math.min(line.length(), 517));
+                } else {
+                    if (line.contains("shaders did not build: no library written")) reason = line + examples;
+                    examples.setLength(0);
+                }
+                return true;
+            }
+            if (line.startsWith("Traceback (most recent call last):")) { inTrace = true; examples.setLength(0); }
             else if (inTrace && EXCEPTION.matcher(line).matches()) { reason = line; inTrace = false; }   // frames and code lines before it never match: "File …", "raise …"
             return false;
         }

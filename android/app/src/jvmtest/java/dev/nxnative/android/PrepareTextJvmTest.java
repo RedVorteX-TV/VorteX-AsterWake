@@ -25,26 +25,46 @@ public final class PrepareTextJvmTest {
         Locale.setDefault(Locale.US);
         String log = "/storage/emulated/0/Switch2/0400A3A01EE4C000-work/ondevice/logs/shaders.log";
 
-        PrepareText.Failure f = PrepareText.toolStopped("Translating shaders", 1, "[RED] 12 of 8157 shaders did not build: no library written (DMSH_VK_REQUIRE_ALL)", log);
+        PrepareText.Failure f = PrepareText.toolStopped("Translating shaders", 1, "[RED] 12 of 8157 shaders did not build: no library written (DMSH_VK_REQUIRE_ALL)", log, false);
         plain(f.text, "shaders that did not build");
         check(f.fix.equals(PrepareText.FIX_ANYWAY) && f.detail.contains(log) && f.detail.contains("12 of 8157") && f.detail.contains("exit code 1"), "Try anyway, the tool's line in Details: " + f.detail);
 
+        PrepareText.StopReason build = new PrepareText.StopReason();
+        build.line("[RED] old warning");
+        build.line("[RED] translation failed: 1 shaders, e.g. 0123456789abcdef: unsupported instruction");
+        build.line("[RED] spirv-val failed: 1 shaders, e.g. fedcba9876543210: invalid operand");
+        build.line("[RED] 2 of 3445 shaders did not build: no library written (DMSH_VK_REQUIRE_ALL)");
+        f = PrepareText.toolStopped("Translating shaders", 1, build.reason, log, false);
+        plain(f.text, "translation summary");
+        check(f.fix.equals(PrepareText.FIX_ANYWAY) && f.detail.contains("2 of 3445")
+                && f.detail.contains("0123456789abcdef: unsupported instruction") && f.detail.contains("fedcba9876543210: invalid operand")
+                && !f.detail.contains("old warning"), "include one example per failing stage: " + f.detail);
+        f = PrepareText.toolStopped("Translating shaders", 1, build.reason, log, true);
+        check(f.fix.equals(PrepareText.FIX_RETRY) && !f.text.contains("Try anyway")
+                && f.detail.contains("2 of 3445") && f.detail.contains("invalid operand"), "generated libraries require every entry");
+        build.line("[RED] translation failed: 2 shaders, e.g. 0123456789abcdef: bad code, fedcba9876543210: missing output");
+        build.line("[RED] 2 of 19422 shaders did not build: no library written (DMSH_VK_REQUIRE_ALL)");
+        check(build.reason.contains("bad code") && build.reason.contains("missing output")
+                && !build.reason.contains("invalid operand"), "keep both keys without stale errors");
+        build.line("[RED] unrelated error");
+        check("[RED] unrelated error".equals(build.reason), "later error replaces shader details");
+
         // a dump copied with zeros in it (scripts/split_android.py's checksum check), and files no reader could read in an intact one: Try anyway splits without them
-        f = PrepareText.toolStopped("Finding the shaders", 1, "[RED] The .nup is damaged: Game [0100F43008C44000].nup:update/393216/romfs/arc/data.trpfs does not match its SHA-256", log);
+        f = PrepareText.toolStopped("Finding the shaders", 1, "[RED] The .nup is damaged: Game [0100F43008C44000].nup:update/393216/romfs/arc/data.trpfs does not match its SHA-256", log, false);
         plain(f.text, "damaged dump");
         check(f.fix.equals(PrepareText.FIX_ANYWAY) && f.text.contains("damaged") && f.text.contains("Retry") && f.text.contains("Try anyway") && f.detail.contains("data.trpfs"), "damaged dump: copy again or Try anyway: " + f.text);
-        f = PrepareText.toolStopped("Finding the shaders", 1, "[RED] cannot publish a complete shader survey: 2 unreadable file(s), first: a.pak: bad", log);
+        f = PrepareText.toolStopped("Finding the shaders", 1, "[RED] cannot publish a complete shader survey: 2 unreadable file(s), first: a.pak: bad", log, false);
         plain(f.text, "unreadable files");
         check(f.fix.equals(PrepareText.FIX_ANYWAY) && f.text.contains("could not be read") && f.text.contains("Try anyway"), "unreadable files: Try anyway: " + f.text);
-        f = PrepareText.toolStopped("Finding the shaders", 1, "[RED] archive decoder service exited or sent an incomplete reply on a 256 → 259 byte stream", log);
+        f = PrepareText.toolStopped("Finding the shaders", 1, "[RED] archive decoder service exited or sent an incomplete reply on a 256 → 259 byte stream", log, false);
         plain(f.text, "decoder exit");
         check(f.fix.equals(PrepareText.FIX_ANYWAY) && f.text.contains("decoder") && f.text.contains("Try anyway") && f.detail.contains("256 → 259"), "decoder exit: Retry or Try anyway: " + f.text);
 
-        f = PrepareText.toolStopped("Finding the shaders", 1, "[RED] MemoryError in 0x38f972af.fdata", log);
+        f = PrepareText.toolStopped("Finding the shaders", 1, "[RED] MemoryError in 0x38f972af.fdata", log, false);
         plain(f.text, "memory");
         check(f.fix.equals(PrepareText.FIX_RETRY) && f.text.contains("ran out of memory") && f.text.contains("Retry"), "memory: close apps, Retry: " + f.text);
 
-        f = PrepareText.toolStopped("Translating shaders", 1, "[RED] 3 of the 8157 shaders to build are not in the package /x/pkg: it is not a split", log);
+        f = PrepareText.toolStopped("Translating shaders", 1, "[RED] 3 of the 8157 shaders to build are not in the package /x/pkg: it is not a split", log, false);
         plain(f.text, "not in the package");
         check(f.fix.equals(PrepareText.FIX_RETRY) && f.text.contains("dumped the game again"), "a dump of other shaders: dump again: " + f.text);
 
@@ -80,7 +100,7 @@ public final class PrepareTextJvmTest {
         for (String red : new String[] {xr.reason, stale[0],
                 "[RED] translator does not match the lock file: translator library: built from source tree unknown (no --tree-sha: exit code 1, a library from before it), this tree is e67cccd60c5f19ae (dmsh_xlate_android/build.sh builds it again)",
                 "[RED] translator does not match the lock file: dmsh_xlate.dll: lock 0123456789abcdef / actual fedcba9876543210"}) {
-            f = PrepareText.toolStopped("Translating shaders", 1, red, log);
+            f = PrepareText.toolStopped("Translating shaders", 1, red, log, false);
             plain(f.text, "a translator that does not match its tools");
             check(f.fix.equals(PrepareText.FIX_UPDATE), "app build mismatch: its own fix, not Retry: " + f.fix + " for " + red);
             check(f.text.equals("Translating shaders stopped. This app build's shader translator does not match its own tools, so retrying will not help. "
@@ -88,10 +108,10 @@ public final class PrepareTextJvmTest {
             check(!f.text.contains("Tap Retry") && !f.text.contains("Try anyway"), "no Retry offered: " + f.text);
             check(f.detail.contains(red.substring(6)) && f.detail.endsWith("Log: " + log), "the tool's line and the log in Details: " + f.detail);
         }
-        f = PrepareText.toolStopped("Translating shaders", 1, "[RED] shader 1234: translator does not match the lock file: a phrase inside another line", log);
+        f = PrepareText.toolStopped("Translating shaders", 1, "[RED] shader 1234: translator does not match the lock file: a phrase inside another line", log, false);
         check(f.fix.equals(PrepareText.FIX_RETRY), "only the refusal's own line, at its start");
 
-        f = PrepareText.toolStopped("Rewriting the game code", 2, null, log);
+        f = PrepareText.toolStopped("Rewriting the game code", 2, null, log, false);
         plain(f.text, "any other stop");
         check(f.fix.equals(PrepareText.FIX_RETRY) && f.text.startsWith("Rewriting the game code stopped.") && f.detail.endsWith("Log: " + log), "any other stop: Retry, Details has the log: " + f.detail);
 
@@ -105,12 +125,12 @@ public final class PrepareTextJvmTest {
         check("KeyError: 'Shader/b.bfsha'".equals(sr.reason), "the traceback's last line, after an earlier red line: " + sr.reason);
         sr.line("[RED] KeyError: 'Shader/b.bfsha' (shader_split.py:3150)");
         check("[RED] KeyError: 'Shader/b.bfsha' (shader_split.py:3150)".equals(sr.reason), "the runner's red line: " + sr.reason);
-        f = PrepareText.toolStopped("Finding the shaders", 1, sr.reason, log);
+        f = PrepareText.toolStopped("Finding the shaders", 1, sr.reason, log, false);
         plain(f.text, "an uncaught exception");
         check(f.fix.equals(PrepareText.FIX_RETRY) && f.detail.startsWith("Finding the shaders: exit code 1\nKeyError: 'Shader/b.bfsha' (shader_split.py:3150)\nLog: "), "its reason in Details: " + f.detail);
         sr = new PrepareText.StopReason();
         for (String l : new String[] {"Traceback (most recent call last):", "File \"t.py\", line 1, in <module>", "MemoryError"}) sr.line(l);
-        f = PrepareText.toolStopped("Finding the shaders", 1, sr.reason, log);
+        f = PrepareText.toolStopped("Finding the shaders", 1, sr.reason, log, false);
         check(f.text.contains("ran out of memory"), "a MemoryError traceback: the memory text: " + f.text);
         sr = new PrepareText.StopReason();
         for (String l : new String[] {"KeyError: 'x'", "shaders: 42848 (compute 4125)", "SystemExit"}) sr.line(l);

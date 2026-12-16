@@ -760,6 +760,7 @@ def split_shaders(a, g, vdir, pkg, parts=None, aoc=(), nros=None, generated=Fals
     tmp = pkg.with_name(pkg.name + '.tmp'); shutil.rmtree(tmp, ignore_errors=True); tmp.mkdir(parents=True)
     print(f'shaders: splitting the shaders out of {rd} into {pkg} with {py} (a few minutes)', flush=True)
     env = child_env(DM_GAME=g.id, DM_SPLIT_TARGETED='1',
+                    **({'DM_SPLIT_DUMP': str(a.game.resolve())} if generated and getattr(a, 'program', 0) else {}),
                     **({'J': str(a.J)} if getattr(a, 'J', None) is not None else {}),
                     **({'DM_NRO_DIR': str(nros)} if nros else {}))   # as the phone: only the files the profile's map names, when the build is the profile's and the tables come out the same
     # a program n > 0 keeps its shaders in the application's add-ons (pack_dump.split_addons): a Switch 2 Edition's NVN2 archives are in its add-on (Wonder's 010015100B515001)
@@ -1173,7 +1174,7 @@ def main():
             coll = collected_nros(nro_work)   # the collected NROs the keys were made from, when this machine collected them (the pack's work folder, as collect_nros)
             upgrade_keys(srcs | {n: coll / f'{n}.nro' for n in pack_nros(out) if coll and (coll / f'{n}.nro').is_file()}, out, g, require_current=generated)   # before the copy below replaces the game.tsv an earlier key was made with (a rewrite run did it in rewrite)
         place_cheats(g, out)
-        # a program n > 0 splits program 0's RomFS (its conorig) and the add-ons with its own main: its own RomFS holds no shaders (Wonder's program 1: one text file).
+        # A paired program splits program zero's RomFS (conorig) and add-ons with its own main. Generated profiles also scan the RomFS beside that main.
         # The add-ons go by the program's ID, not by --program: a dump whose base/ is program 1 itself (its exefs, program 0's RomFS beside it) splits them too
         if modded and not a.no_shaders:
             # The normal library is a read-only input. The usual shader packer can repair a cache stamp or start a build.

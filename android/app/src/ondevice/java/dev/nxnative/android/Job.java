@@ -221,8 +221,9 @@ final class Job {
             o.put("apk", apk());
             return;
         }
-        // the split is the dump's and stays valid, but a finished job deleted it: then it is made again too
-        int from = Outputs.complete(new File(dir(), "split")) ? FIRST_CHAIN_STEP : FIRST_CHAIN_STEP - 1;
+        // Generated maps depend on the scanner shipped with the app. An older completed split may omit
+        // entire mounts. Keep a curated split when its outputs are still present.
+        int from = buildKey() == null && Outputs.complete(new File(dir(), "split")) ? FIRST_CHAIN_STEP : FIRST_CHAIN_STEP - 1;
         for (int i = from; i < STEPS.length; i++) o.getJSONObject("steps").put(STEPS[i], new JSONObject().put("state", "pending").put("done", 0).put("total", 0).put("stage", ""));
         o.remove("shader_cache");
         o.put("apk", apk());

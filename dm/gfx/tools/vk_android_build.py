@@ -1570,7 +1570,14 @@ if _bad and os.environ.get('DMSH_VK_REQUIRE_ALL') == '1':   # the phone's job: a
     _there = delta.not_built_there(_excuse, [r[0] for r in _bad])   # "-" in the profile's manifest of this version: they did not build in the Mac's full build either
     if _there: print(f'{len(_there)} shaders did not build, as in the Mac\'s build of this version (the profile\'s {delta.MANIFEST} has them as "-"): ' + ', '.join(sorted(_there)[:5]), flush=True)
     _bad = [r for r in _bad if r[0] not in _there]
-    for lvl, n in collections.Counter(r[1] for r in _bad).items(): print(f'[RED] {lvl}: {n} shaders, e.g. {next(r for r in _bad if r[1] == lvl)[0]}: ' + next(r for r in _bad if r[1] == lvl)[2])
+    for lvl, n in collections.Counter(r[1] for r in _bad).items():
+        # Two failures in one stage are common. Keep both keys in the phone's Details.
+        examples = []
+        for key, status, error, _ in _bad:
+            if status == lvl:
+                examples.append(f"{key}: {' '.join(error.split())[:180]}")
+                if len(examples) == 2: break
+        print(f'[RED] {lvl}: {n} shaders, e.g. ' + ', '.join(examples), flush=True)
     if _bad: sys.exit(f'[RED] {len(_bad)} of {len(results)} shaders did not build: no library written (DMSH_VK_REQUIRE_ALL)')
 if not want:
     for n in os.listdir(out):

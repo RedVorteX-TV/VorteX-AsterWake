@@ -134,7 +134,9 @@ def stopped(why):
         import nup, shader_split
         roots = shader_split.path_list(sys.argv[1])
         roots += shader_split.path_list(sys.argv[8]) if len(sys.argv) > 8 and sys.argv[8] else shader_split.dump_addons(os.environ.get('DM_SPLIT_DUMP'))
-        bad = damaged_file([*(nup.default_romfs(r) for r in roots), *shader_split.path_list(sys.argv[2])])
+        roots = [nup.default_romfs(r) for r in roots]
+        mains = shader_split.path_list(sys.argv[2])
+        bad = damaged_file([*roots, *shader_split.program_romfs(roots, mains), *mains])
     except (Exception, SystemExit) as e:   # the stop's own line stays the reason
         print(f'dump check: not finished ({type(e).__name__}: {str(e)!r})', flush=True); sys.exit(1)
     if not bad:

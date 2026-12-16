@@ -1052,8 +1052,6 @@ public final class PackService extends Service {
         PackEngine.setenv("DMSH_VK_DELTA_FROM", new File(pack, "shaders").getPath() + File.pathSeparator + new File(pack, "shaders/layer/lib").getPath());
         PackEngine.setenv("XLATE", "libdmsh_xlate.so");
         PackEngine.setenv("SPIRV_VAL", "libSPIRV-Tools-shared.so");
-        // a library without every shader is a failed step, never a finished one; with Try anyway (the player's choice, warned that parts may not show) it is written
-        PackEngine.setenv("DMSH_VK_REQUIRE_ALL", j.tryAnyway() ? "0" : "1");
         // Re-evaluate at each shader step, including Resume. Limit the thread pool too:
         // one interpreter can otherwise fan out to all the threads in J.
         if (s.equals("shaders")) {
@@ -1090,13 +1088,14 @@ public final class PackService extends Service {
             } catch (InterruptedException e) { return "interrupted"; }
             catch (IOException e) { return e.getMessage(); }
         }
+        // Pack checks generated libraries against the complete scan, even after a Try anyway at an earlier step.
+        PackEngine.setenv("DMSH_VK_REQUIRE_ALL", !generated && j.tryAnyway() ? "0" : "1");
         PackEngine.setenv("DM_GAMES_DIR", generated ? profile.gamesDir.getPath() : "");
         PackEngine.setenv("DM_GAMES_FIRST", generated ? "1" : "");
         if (generated) {
             PackEngine.setenv("DM_GAME", j.titleId());
             PackEngine.setenv("DM_SPLIT_TARGETED", "0");
             PackEngine.setenv("DM_SPLIT_SELECTED", "0");
-            PackEngine.setenv("DMSH_VK_REQUIRE_ALL", "1");
             // Previously prepared builds of this title can supply individual entries.
             // The builder checks the game, the full dependency proof and the entry hash.
             StringBuilder roots = new StringBuilder(new File(pack, "shaders").getPath());
@@ -1180,7 +1179,7 @@ public final class PackService extends Service {
         }
         if (code != 0) {
             String why = tail.reason();   // the last [RED] line, or a traceback's last line after it (PrepareText.StopReason)
-            failure = PrepareText.toolStopped(Job.stepText(i), code, why, log.getPath());
+            failure = PrepareText.toolStopped(Job.stepText(i), code, why, log.getPath(), generated);
             // a split that offers Try anyway (a damaged dump, files that did not read) keeps its scan: Try anyway publishes it and reads again only what did not read
             // (ScanCache keeps no unreadable result), not the whole game a second time (Yoshi and the Mysterious Book: 21 GB)
             if (generated && s.equals("split") && !splitSkipped(log).isEmpty() && !PrepareText.FIX_ANYWAY.equals(failure.fix)) Job.deleteTree(splitScan);

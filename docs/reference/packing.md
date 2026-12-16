@@ -459,6 +459,14 @@
 - **Check:** `dm/tools/tests/test_split_boot_nro.py` (registered NROs only, the names, `DM_NRO_DIR` first, the archive's table from the given NROs). On 1.1.1 a split as the phone runs it (one process, targeted, no `DM_NRO_DIR`) makes the profile's four tables byte for byte; on an Odin 3 the phone's Prepare passes the split and its check against the profile.
 - **Found on:** [Mario Tennis Fever](../../dm/games/0400D4201C6EA000/README.md#found-on-this-game) 1.1.1. Applies to every game whose `main` is a boot stub `boot_nro.py` knows.
 
+### A generated shader map omits the selected program's own archives (Android)
+
+- **Symptom:** The split finds shaders in original content and add-ons but misses files beside the selected executable. Cinematic compute programs inside ROUL files can also be absent.
+- **Cause:** The split enumerated the original RomFS and add-ons only. The movie reader handled NDVE alone.
+- **Fix:** Include the paired program's own RomFS under a separate path when its main is selected, including in resume and integrity checks. Rescan generated maps after a translator version change. Read a ROUL v1 file's bounded NDSR pack and the compute programs after it.
+- **Check:** `test_split_shared` exercises a folder, a paired NUP and a data-only update. `test_ndve` checks the movie container.
+- **Found on:** Metroid Prime 4: Beyond, Switch 2 Edition. The mount and movie cases reproduce with synthetic files.
+
 ### Prepare of a Switch 2 Edition's program 1 splits none of its add-ons (Android)
 
 - **Symptom:** on the phone, Prepare of [Kirby and the Forgotten Land - Nintendo Switch 2 Edition](../../dm/games/04004D300C5AE001/README.md#found-on-this-game) from a dump whose `base/` holds program 1's ExeFS (with program 0's RomFS beside it) stops after "Finding the shaders" with "the dump's shaders are not the ones this app knows … (the base game, shader_map.tsv differs)", on every Retry and from the `.nup` as well. `split.log` counts only the base's files ("looking for archives among 9,386 files") and 27,302 shaders: the profile's 93,348 less the 66,046 of add-on `01004D300C5AF001`, which the log never names. BananaNative issue #356.

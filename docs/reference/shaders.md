@@ -392,6 +392,14 @@ Finding, keying and translating shaders (`dm/gfx/tools/shader_split.py`, `dmsh_b
 - **Found on:** [Octopath Traveler 0](../../dm/games/01005270232F2000/README.md): 10,324 unique shaders (1,457 vertex, 6,346 pixel, 2,521 compute); vertex and pixel shaders combine per draw, so every vertex shader is paired with the single-stage cover. Bindings: separate textures and samplers, as Engage's (`0x168` / `0x568`); 61 vertex shaders pick a texture slot at run time (profile key `tex_dyn_slots`, [Texture slots picked at run time](#texture-slots-picked-at-run-time)), 2,084 shaders do atomics on buffer images ([Image atomics](#image-atomics)).
 - **Note:** 16 compute shaders do atomics on a 3D `r32ui` image, all Unreal's paged global distance field (`GlobalDistanceFieldCompositeObjects.usf:CompositeObjectsIntoPagesCS`), which the mobile renderer does not dispatch (none in any run). They build since image atomics are native ([Image atomics](#image-atomics)).
 
+### Small archive records abort the streaming decoder during shader discovery
+
+- **Symptom:** A search for inline shaders can stop in the game's decoder on a small record, before reaching the actual shader table.
+- **Cause:** Unmarked metadata can look like a compressed row even when the declared output cannot hold a shader.
+- **Fix:** Before probing an unmarked row with the game decoder, require room for the length fields, aligned code and control prefix. Marked streams still go through the decoder. An invalid row in an established shader table still fails the split.
+- **Check:** `test_split_shared` puts a 256-byte record claiming 259 bytes of output before a real table and checks invalid rows on either side of a valid shader.
+- **Found on:** [Yoshi and the Mysterious Book](../../dm/games/0400245021D2C000/README.md#found-on-this-game). The reported sizes reproduce the abort with a test decoder. The log does not identify the original caller.
+
 ### Unreal Engine 4.27 shader code archives (LZ4)
 
 - **How it is stored:** the desktop renderer's `ShaderArchive-Global-SF_GLSL_SWITCH.ushaderbytecode` (1,764 shaders) and `ShaderArchive-DOLL_Chunk0-SF_GLSL_SWITCH.ushaderbytecode` (63,185), stored in the pak: the same version 2 archives and the same `LSLG` records as [Unreal Engine 5's](#unreal-engine-5-shader-code-archives-oodle), but every shader is an LZ4 block (the first bytes are LZ4 tokens followed by `LSLG`; LZ4 is Unreal's default shader compression since 4.26).
@@ -953,6 +961,14 @@ Finding, keying and translating shaders (`dm/gfx/tools/shader_split.py`, `dmsh_b
 - **Fix:** `AMufu` in `InstEmitAmpereAlu.cs` (upstream seedds/nxnative c8521eeb, in this tree's translator since the upstream translator port).
 - **Found on:** [Splatoon Raiders](../../dm/games/0400380020056000/README.md): 10 compute shaders of `agl_ndsr.pck`.
 - **Check:** `DMSH_TEST_XLATE=<translator> python3 dm/gfx/tests/test_dmsh_ampere_mem.py` (`MufuF16`).
+
+### Ampere vertex shaders stop at AL2P
+
+- **Symptom:** Translation stops at opcode `0x920` when a vertex shader indexes an attribute.
+- **Cause:** The decoder recognized AL2P but the emitter had no handler for the attribute address.
+- **Fix:** Add the attribute byte offset to the source register and write the result through the normal destination path. A zero source gives the offset alone.
+- **Check:** `test_dmsh_ampere_mem.AttributeAddress` exercises both register and zero bases.
+- **Found on:** Metroid Prime 4: Beyond, Switch 2 Edition. The instruction reproduces independently. The failure count alone cannot identify an instruction.
 
 ### Ampere jump tables read past their end
 
@@ -1838,6 +1854,14 @@ Finding, keying and translating shaders (`dm/gfx/tools/shader_split.py`, `dmsh_b
 - **Cause:** the module record's offset and the entry's c1 offset were 32-bit byte offsets into the blob, so a blob stopped at 4 GiB; the game below has 131,426 shaders and a 9.8 GB blob. `write_library` also built the whole blob in memory, from result files `read_result` had read whole.
 - **Fix:** the high bits of both offsets go in reserved fields, `dmsh_vk_module.off_hi` (bits 32-47) and `dmsh_vk_entry.c1_off_hi`, which are 0 in every smaller library, so those are written and read as before and the format stays version 1 ([android/SHADERS.md, Library format](../../android/SHADERS.md#library-format)). The replay reads them through `vka_shlib_mod_off` / `vka_shlib_c1_off`, the tools through `vk_android_delta.py` `mod_off` / `c1_off`; `c1_off_hi` is one of the positions the delta update's entry hash leaves out. `read_result` leaves the stored modules in their result files (`Stored`), `write_library` lays out the tables first and then copies the pieces one at a time, and `--check` maps the library. Checks: `t_android_shlib` (the high bits refused past a small blob, the offsets they give), `test_android_shader_delta` (`test_high_offset_bits`).
 - **Found on:** [Pokémon Pokopia](../../dm/games/0400A3A01EE4C000/README.md#found-on-this-game): the full library, 131,426 shaders.
+
+### Shader translation reports only a count and offers an ineffective retry (Android)
+
+- **Symptom:** Details says two shaders failed. Try anyway repeats the stop for a generated profile.
+- **Cause:** The last error replaced the stage and shader keys. The generated profile enforces complete coverage at launch, even if an earlier step allowed Try anyway.
+- **Fix:** Report up to two examples per failed stage and keep bounded examples with the total. Only offer a partial shader library on the profile path that accepts it.
+- **Check:** `PrepareTextJvmTest` and `test_android_preparetext` cover the copied failure and the two profile paths.
+- **Found on:** Metroid Prime 4: Beyond, Switch 2 Edition and The Legend of Zelda: Breath of the Wild. Neither report includes the individual compiler errors.
 
 ### A library with failed shaders passed as finished (Android)
 

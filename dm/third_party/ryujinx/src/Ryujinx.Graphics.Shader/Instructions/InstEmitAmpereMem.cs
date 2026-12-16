@@ -20,6 +20,7 @@ namespace Ryujinx.Graphics.Shader.Instructions
             x(AmpereOpcodes.Ipa, InstName.Ipa, AIpa, N);
             x(AmpereOpcodes.IpaIdx, InstName.Ipa, AIpa, N);
             x(0x3ad, InstName.Ipa, ALdTram, N);
+            x(0x920, InstName.Al2p, AAl2p, N);
             x(AmpereOpcodes.Ald, InstName.Ald, AAld, N);
             x(AmpereOpcodes.Ast, InstName.Ast, AAst, N, writesRd: false);
 
@@ -288,6 +289,17 @@ namespace Ryujinx.Graphics.Shader.Instructions
             if (x.Rd + 1 < RegisterConsts.RegisterZeroIndex)
             {
                 context.Copy(Register(x.Rd + 1, RegisterType.Gpr), Const(0));
+            }
+        }
+
+        // AL2P builds the byte address consumed by a physical ALD or AST (bit 77).
+        public static void AAl2p(EmitterContext context)
+        {
+            AmpereOp op = new(context.CurrOp);
+            if (op.Rd != RegisterConsts.RegisterZeroIndex)
+            {
+                Operand offset = Const(op.Bits(40, 50));
+                ASet(context, op, context.IAdd(AGpr(op.Ra), offset));
             }
         }
 

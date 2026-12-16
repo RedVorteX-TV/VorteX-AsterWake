@@ -1,0 +1,2 @@
+# Games the Odin AppImage builds besides android/app/gradle.properties nxGames (odin-build-appimage.sh): title ID, then a comment
+0400F5802371E000	ELDEN RING Tarnished Edition 1.0.1 (profile and renderer fixes from 0xm3trix/elden-native, MIT)

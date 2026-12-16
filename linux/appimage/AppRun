@@ -35,6 +35,8 @@ if ! { ldconfig -p 2>/dev/null | grep -q 'libSDL3\.so\.0'; }; then export LD_LIB
 # the system's spirv-val when it has one (Prepare needs it); else the copy in here, when the image carries one (linux/appimage/odin-build-appimage.sh:
 # an image-based system such as ArmadaOS has no package for it without layering). Its wrapper loads only its own libraries
 if ! command -v spirv-val >/dev/null && [ -x "$APPDIR/usr/lib/spirv-tools/bin/spirv-val" ]; then export PATH="$APPDIR/usr/lib/spirv-tools/bin:$PATH"; fi
+# Elden Ring's Kraken shader archives (linux/tools/linux-pack.sh, shader_split.py er_decode): the decoder built into this image
+if [ -z "$DM_ER_DCX_LIB" ] && [ -f "$APPDIR/usr/lib/er_dcx/liber_dcx.so" ]; then export DM_ER_DCX_LIB="$APPDIR/usr/lib/er_dcx/liber_dcx.so"; fi
 
 CONF="${XDG_CONFIG_HOME:-$HOME/.config}/asterwake"
 SELF=${APPIMAGE:-$0}

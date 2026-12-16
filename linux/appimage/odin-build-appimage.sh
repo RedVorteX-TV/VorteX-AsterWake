@@ -25,6 +25,7 @@ FONTTOOLS_VERSION=4.67.0
 UPSTREAM_URL=https://github.com/Link-248/asterwake
 set -e
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+HERE_GAMES="$ROOT/linux/appimage/linux-games"
 
 # into the toolbox (the host has no compiler)
 if [ ! -f /run/.containerenv ] && [ -z "$NX_IN_TOOLBOX" ]; then
@@ -33,6 +34,8 @@ fi
 
 HERE="$ROOT/linux/appimage"; OUT="$ROOT/linux/build/appimage"; APPDIR="$OUT/AppDir"; TOOLS="$OUT/tools"
 IDS="$*"; [ -n "$IDS" ] || IDS=$(sed -n 's/^nxGames=//p' "$ROOT/android/app/gradle.properties" | tr ',' ' ')
+# Games built only for Linux (no Android card yet): linux/appimage/linux-games, one title ID a line (Elden Ring Tarnished Edition, from 0xm3trix/elden-native)
+[ -n "$*" ] || [ ! -f "$HERE_GAMES" ] || IDS="$IDS $(grep -Eo '^[0-9A-F]{16}' "$HERE_GAMES" | tr '\n' ' ')"
 [ -n "$IDS" ] || IDS=0400486024DEC000
 echo "== games: $IDS"
 VER=$(git -C "$ROOT" describe --tags --always 2>/dev/null | sed 's/^v//'); VER=${VER:-dev}
@@ -54,6 +57,11 @@ printf '#!/bin/sh\nd=$(cd "$(dirname "$0")/.." && pwd)\nLD_LIBRARY_PATH="$d${LD_
 chmod +x "$S/bin/spirv-val" "$S/spirv-val.bin"
 cp /usr/share/licenses/spirv-tools*/LICENSE "$S/LICENSE" 2>/dev/null || true
 
+# liber_dcx.so: Elden Ring's Kraken shader archives for Prepare (shader_split.py er_decode; AppRun exports DM_ER_DCX_LIB): built here, where the compiler is,
+# as ArmadaOS itself has none outside the toolbox
+O="$ROOT/dm/third_party/ooz"; mkdir -p "$APPDIR/usr/lib/er_dcx"
+clang++ -shared -fPIC -O2 -g0 -fno-strict-aliasing -fwrapv -fno-strict-overflow -fvisibility=hidden -w -static-libstdc++ -I"$O" "$O/kraken.cpp" "$O/er_dcx.cpp" \
+  -o "$APPDIR/usr/lib/er_dcx/liber_dcx.so" || echo "[RED] liber_dcx.so did not build: Elden Ring cannot be prepared with this image"
 cp "$HERE/AppRun" "$APPDIR/AppRun"; chmod +x "$APPDIR/AppRun"
 cp "$HERE/asterwake.desktop" "$APPDIR/"
 if command -v rsvg-convert >/dev/null; then rsvg-convert -w 256 -h 256 "$ROOT/android/images/logo.svg" -o "$APPDIR/asterwake.png"

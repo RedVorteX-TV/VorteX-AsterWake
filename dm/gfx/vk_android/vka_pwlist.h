@@ -14,6 +14,7 @@
 #include <stddef.h>
 #include <string.h>
 #include "vka_gkey.h"
+#include "vka_tess.h"
 
 enum { VKA_PW_GFX = 0, VKA_PW_CS = 1, VKA_PW_MESH = 2, VKA_PW_CS_IMAGE = 3 };
 typedef struct { uint64_t uint_mask, sint_mask; } vka_pw_images;
@@ -66,6 +67,8 @@ static inline int vka_pw_rec_ok(const pwrec *r, const uint8_t *kb) {
     if (r->klen < offsetof(vka_gkey, va)) return 0;
     vka_gkey k; memset(&k, 0, sizeof k); memcpy(&k, kb, r->klen);
     if (k.ncolor > 8 || k.fs_variant > VKA_PW_FS_VARIANT_MAX || (k.samples != 1 && k.samples != 2 && k.samples != 4 && k.samples != 8)) return 0;
+    if (k.patch_cp > 32 || (k.patch_cp != 0) != (k.topo == VKA_PW_TOPO_MAX)) return 0;
+    if (!vka_tess_mode_valid(k.tess_mode) || (k.tess_mode && !k.patch_cp)) return 0;
     if (k.topo > VKA_PW_TOPO_MAX || k.poly_mode > VKA_PW_POLY_MAX || k.alpha_func > 8 || k.logic_op > VKA_PW_LOGIC_MAX) return 0;
     if (k.topo == VKA_PW_TOPO_MAX) {
         if (r->kind != VKA_PW_GFX || !r->key[3] || !r->key[4] || !k.patch_cp || k.patch_cp > VKA_MAX_PATCH_SIZE) return 0;

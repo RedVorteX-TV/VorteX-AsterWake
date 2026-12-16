@@ -1,0 +1,33 @@
+# ELDEN RING Tarnished Edition (0400F5802371E000)
+
+Experimental. The profile (game.tsv, patches.py, shader tables) and the renderer fixes come from
+[0xm3trix/elden-native](https://github.com/0xm3trix/elden-native) v0.14 (MIT, based on Banana Native v0.3.54), merged into
+VorteX Asterwake for ArmadaOS on the AYN Odin 3. Only update 1.0.1 (main `ae47a0f4…`) is supported, as a `.nup` of the
+player's own game (about 44 GB). Upstream tested it on Android (REDMAGIC 11S Pro, 16 GB, Adreno 840); the Odin 3 is untested.
+
+## What was merged
+
+- `dm/games/0400F5802371E000/`: the profile as published (21,258 shaders in shader_map.tsv). `mem_reserve` is 9.75 GiB:
+  a 12 GB Odin may not have the room; 16 GB is what upstream tested.
+- `dm/gfx/tools/shader_split.py`: FromSoftware DCX (DFLT and KRAK), BND4 and CGSB readers. KRAK streams go through
+  `liber_dcx.so` (`DM_ER_DCX_LIB`), built from `dm/third_party/ooz` (`er_dcx.cpp` + `kraken.cpp`) instead of upstream's Rust
+  crate: `linux/tools/linux-pack.sh dcx` builds it, and the Odin AppImage carries one (`usr/lib/er_dcx`).
+- `dm/gfx/vk_android/vka_tess.h` and the tessellation key's `tess_mode`: NVN2 execution modes from the programs' control
+  sections, and the Guidance of Grace ribbon fix. Asterwake already had patch draws (patch size, domain origin); only the
+  modes were added, and only for this game (`DM_ER_TESS_MODE`).
+- Turnip fixes, all gated to this title ID: the trimmed six-colour Limgrave pass (`DM_ER_TRIM`), attachment matching by image
+  serial (`DM_ER_RT_SERIAL`), 256-draw submission parts, 12 submission slots (`DM_VK_SUBMIT_DEPTH`), the cumulative
+  samples-passed counter (`DM_ER_CUMULATIVE_OQ`) and the 60 Hz pacing adjustment (`DM_ER_PACING`).
+- `dm/host/loader.c`: the launch-image options below.
+
+Not merged: upstream's Android launcher (Java UI, app ID, icons), its Rust decoder and a crash-log probe.
+
+## Options (Options of the game, or `~/.config/asterwake/0400F5802371E000.env`)
+
+| line | effect |
+|---|---|
+| `DM_ER_TIMING=60` | the 40 FPS mode uses the 60 FPS frame time (experimental 60 FPS) |
+| `DM_ER_OUTPUT=720` or `900` | output framebuffer 1280×720 or 1600×900 instead of 1920×1080 |
+| `DM_ER_SCENE=50` … `100` | fixed dynamic resolution scale (50, 62.5, 75, 87.5, 100) |
+
+Every `DM_ER_*` switch is in docs/env_switches.tsv.

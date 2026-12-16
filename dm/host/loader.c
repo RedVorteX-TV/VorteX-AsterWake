@@ -737,8 +737,59 @@ static int render_cfg_row(const char *build) {
     for (int i = 0; i < DM_GAME_NRENDER_CFG; i++) if (rows[i].build[0] && !strcmp(rows[i].build, build)) return 1;
     return 0;
 }
+// Tarnished Edition 1.0.1 uses a table indexed by flip mode minus four.
+// Mode 13 uses a 25 ms step. Borrow mode 5's step without changing modes
+// used for movies, forced 30 fps sections or the presentation interval.
+static void elden_timing(module_t *m) {
+    const char *rate = getenv("DM_ER_TIMING");
+    if (!rate || strcmp(rate, "60") || strcmp(m->build_id, "ae47a0f46afa8322153bc8541855a908")) return;
+    const size_t table = 0x344aa70;
+    if (m->file_image_len < table + 40) return;
+    uint32_t *steps = (uint32_t *)(m->base + table);
+    if (steps[1] != 0x3c888889u || steps[9] != 0x3ccccccdu) {
+        LOG("[RED] ER timing: unexpected frame time table, keeping original timings");
+        return;
+    }
+    steps[9] = steps[1];
+    LOG("ER timing: mode 13 uses 60 fps instead of 40");
+}
+
+// Tarnished Edition 1.0.1. Apply to the private launch image only. The prepared
+// pack and the original game files must remain usable with the default settings.
+static void elden_resolution(module_t *m) {
+    if (strcmp(m->build_id, "ae47a0f46afa8322153bc8541855a908")) return;
+    const char *output = getenv("DM_ER_OUTPUT"), *scene = getenv("DM_ER_SCENE");
+    if (output && (!strcmp(output, "720") || !strcmp(output, "900"))) {
+        unsigned h = atoi(output), w = h * 16 / 9;
+        uint32_t *size = m->size >= 0x4306808 ? (uint32_t *)(m->base + 0x4306800) : NULL;
+        if (size && size[0] == 1920 && size[1] == 1080) {
+            size[0] = w;
+            size[1] = h;
+            LOG("ER resolution: output %ux%u", w, h);
+        } else LOG("[RED] ER resolution: unrecognized framebuffer defaults");
+    }
+    if (!scene || !*scene) return;
+    // DRS publishes current and historical scale factors together. Keep them
+    // consistent so temporal effects and the viewport use the same resolution.
+    static const uint32_t expected[] = {0x1e220983, 0x1e210841, 0x1e200840, 0x1e280844, 0x1e290842};
+    static const char *const choices[] = {"50", "62.5", "75", "87.5", "100"};
+    for (unsigned k = 0; k < sizeof choices / sizeof choices[0]; k++) {
+        if (strcmp(scene, choices[k])) continue;
+        uint32_t *scale = m->text_end >= 0x2bcc050 + sizeof expected ? (uint32_t *)(m->base + 0x2bcc050) : NULL;
+        if (!scale || memcmp(scale, expected, sizeof expected)) {
+            LOG("[RED] ER resolution: unrecognized dynamic scale instructions");
+            return;
+        }
+        for (unsigned i = 0; i < sizeof expected / sizeof expected[0]; i++)
+            scale[i] = (0x1e2c1000u + k * 0x8000u) | (expected[i] & 31u); // fmov Sd, #scale
+        LOG("ER resolution: scene %s%%", choices[k]);
+        return;
+    }
+}
 static void window_apply(module_t *m) {
     if (strcmp(m->name, "main") || m->nro || render_cfg_row(m->build_id)) return;
+    elden_resolution(m);
+    elden_timing(m);
     const char *e = getenv("DM_WINDOW_SIZE");
     static const struct { const char *build; uint64_t wfn, hfn; unsigned w, h; } rows[] = DM_GAME_WINDOW_FN;
     int r = -1, own = !e || !*e || !strcmp(e, "original");

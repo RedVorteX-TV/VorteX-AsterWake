@@ -4,6 +4,7 @@
 # runtime, SPIRV-Tools' spirv-val). Everything it installs stays in one folder, no root needed.
 #   linux/tools/linux-pack.sh setup                     once: <env>/venv (Python packages), <env>/dotnet (.NET 10 runtime), the translator wrapper
 #   linux/tools/linux-pack.sh lib                       optional, once per source tree: the translator as a library, so shaders use every core
+#   linux/tools/linux-pack.sh dcx                       optional: builds liber_dcx.so (Elden Ring's Kraken shader archives; packing does it when needed)
 #   linux/tools/linux-pack.sh <game.nup or dump folder> [pack_android.py options]
 #                                                       the pack goes to <title ID>-work/android-pack beside the game file (the launcher's
 #                                                       picker finds it under ~/Games); shaders take minutes (Mario Kart World: 11,603)
@@ -123,11 +124,27 @@ lib() {
   echo "translator library: $XLIB"
 }
 
+# Elden Ring's shader archives (shader/*.shaderbnd.dcx) are Kraken streams: shader_split.py's er_decode loads liber_dcx.so (DM_ER_DCX_LIB), built here once per
+# source of dm/third_party/ooz (kraken.cpp + er_dcx.cpp) into <env>/er_dcx/<digest>/. Only a pack of Elden Ring needs it; without a C++ compiler the others pack as before
+dcx() {
+  O="$ROOT/dm/third_party/ooz"; CXX=${CXX:-$(command -v clang++ || command -v c++ || command -v g++)}
+  h=$(cat "$O/kraken.cpp" "$O/er_dcx.cpp" "$O/stdafx.h" "$O/ooz_neon.h" | digest 256 | cut -c1-16); L="$ENV/er_dcx/$h/liber_dcx.so"
+  if [ ! -f "$L" ]; then
+    [ -n "$CXX" ] || { echo "[RED] no C++ compiler (clang++ or g++): Elden Ring's shader archives cannot be decoded" >&2; return 1; }
+    mkdir -p "$(dirname "$L")"
+    "$CXX" -shared -fPIC -O2 -g0 -fno-strict-aliasing -fwrapv -fno-strict-overflow -fvisibility=hidden -w -I"$O" "$O/kraken.cpp" "$O/er_dcx.cpp" -o "$L.part" &&
+      mv "$L.part" "$L" || { echo "[RED] liber_dcx.so did not build" >&2; return 1; }
+  fi
+  echo "$L"
+}
+
 case "$1" in
   setup) setup ;;
+  dcx) dcx ;;
   lib) lib ;;
-  ""|-h|--help) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//' ;;
+  ""|-h|--help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//' ;;
   *) [ -x "$ENV/venv/bin/python" ] && [ -x "$WRAP" ] || setup
+     [ -n "$DM_ER_DCX_LIB" ] || { DM_ER_DCX_LIB=$(dcx) && export DM_ER_DCX_LIB || unset DM_ER_DCX_LIB; }
      SV=$(spirv_lib)
      if [ -n "$TREE" ] && [ -f "$XLIB" ] && [ -n "$SV" ]; then
        n=$(nproc 2>/dev/null || echo 4); [ "$n" -gt 12 ] && n=12   # (measured up to 12)

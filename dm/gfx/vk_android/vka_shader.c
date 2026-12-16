@@ -6,6 +6,7 @@
 // thread), not at nvnProgramSetShaders
 #if defined(__ANDROID__)
 #include "vka.h"
+#include "vka_tess.h"
 #include "vka_memu_spv.h"
 #include "../nvn/nvn_mtl.h"
 #include "../nvn/dmsh_chain.h"
@@ -901,11 +902,55 @@ int vka_shader_img_ok(vka_shader *s, uint64_t umask, uint64_t smask) { MOD_ASK(i
 // integer texture views bound there (an R16G16_UINT, R32_UINT or RGBA8_UINT view: the hardware hands the shader their integer bits, and a float view of the same size,
 // class_twin, converts them). Made on top of what the pipeline would use: the library variant, the vertex input or pixel output retype, the folded specialization constants.
 // Made once per key; VK_NULL_HANDLE when it cannot be made (logged once per shader): the caller keeps the module without it
+static int tess_words(uint32_t **words, size_t *bytes, unsigned mode) {
+    size_t count = *bytes / sizeof(uint32_t), end_modes = 0, point = 0;
+    uint32_t *w = *words, entry = 0;
+    if (!mode || !vka_tess_mode_valid(mode) || count < 5 || *bytes % sizeof *w) return 0;
+    unsigned primitive = 0, spacing = 0, order = 0;
+    for (size_t i = 5; i < count;) {
+        unsigned n = w[i] >> 16, op = w[i] & 0xffff;
+        if (!n || n > count - i) return 0;
+        if (op == 15 && n >= 4 && w[i + 1] == 2) entry = w[i + 2];   // OpEntryPoint TessellationEvaluation
+        if (op == 16 && n >= 3 && w[i + 1] == entry && entry) {
+            unsigned execution_mode = w[i + 2];
+            end_modes = i + n;
+            if (execution_mode == 22 || execution_mode == 24 || execution_mode == 25) {
+                if (n != 3 || primitive++) return 0;
+                w[i + 2] = (const unsigned[]){22, 24, 25}[mode & VKA_TESS_PRIMITIVE];
+            } else if (execution_mode >= 1 && execution_mode <= 3) {
+                if (n != 3 || spacing++) return 0;
+                w[i + 2] = mode & 4 ? 2 : mode & 16 ? 3 : 1;
+            } else if (execution_mode == 4 || execution_mode == 5) {
+                if (n != 3 || order++) return 0;
+                w[i + 2] = mode & VKA_TESS_CW ? 4 : 5;
+            } else if (execution_mode == 10) {
+                if (n != 3 || point) return 0;
+                point = i;
+            }
+        }
+        i += n;
+    }
+    if (!primitive || !spacing || !order) return 0;
+    if (point && !(mode & VKA_TESS_POINT)) {
+        memmove(w + point, w + point + 3, (count - point - 3) * sizeof *w);
+        *bytes -= 3 * sizeof *w;
+    } else if (!point && (mode & VKA_TESS_POINT)) {
+        w = realloc(w, *bytes + 3 * sizeof *w);
+        if (!w) return 0;
+        memmove(w + end_modes + 3, w + end_modes, (count - end_modes) * sizeof *w);
+        w[end_modes] = 3u << 16 | 16;
+        w[end_modes + 1] = entry;
+        w[end_modes + 2] = 10;
+        *words = w;
+        *bytes += 3 * sizeof *w;
+    }
+    return 1;
+}
 struct vka_texmod { struct vka_texmod *next; vka_texmod_key k; vka_mh h; };
 static struct vka_texmod *tex_find(struct vka_texmod *l, const vka_texmod_key *k) { for (; l; l = l->next) if (!memcmp(&l->k, k, sizeof *k)) break; return l; }
 static vka_texmod_key tex_key(const vka_texmod_key *key) {   // (every byte set: the keys are compared whole)
     vka_texmod_key k; memset(&k, 0, sizeof k); k.variant = key->variant; k.vin_u = key->vin_u; k.vin_s = key->vin_s; k.fout_u = key->fout_u; k.fout_s = key->fout_s;
-    k.frz = key->frz; k.tex_u = key->tex_u; k.tex_s = key->tex_s;
+    k.frz = key->frz; k.tex_u = key->tex_u; k.tex_s = key->tex_s; k.tess_mode = key->tess_mode;
     return k;
 }
 int vka_shader_tex_range(const vka_shader *s) {
@@ -928,7 +973,15 @@ VkShaderModule vka_shader_tex_module(vka_shader *s, const vka_texmod_key *key) {
     if (w && (k.vin_u | k.vin_s)) { o = vka_spv_vin_retype(w, nb / 4, k.vin_u, k.vin_s, &on, err, sizeof err); free(w); w = o; nb = on * 4; }
     if (w && (k.fout_u | k.fout_s)) { o = vka_spv_fout_retype(w, nb / 4, k.fout_u, k.fout_s, &on, err, sizeof err); free(w); w = o; nb = on * 4; }
     if (w && k.frz >= 0) { o = vka_spv_spec_freeze(w, nb / 4, DMSH_VK_SPEC_GL_DEPTH, (uint32_t)k.frz, &on); if (o) { free(w); w = o; nb = on * 4; } }
-    o = w ? vka_spv_img_retype(w, nb / 4, (uint32_t)vka_shader_tex_range(s) * DMSH_VK_STAGE_BINDINGS, k.tex_u, k.tex_s, &on, err, sizeof err) : NULL;
+    if (w && k.tess_mode && !tess_words(&w, &nb, k.tess_mode)) {
+        free(w); w = NULL;
+        snprintf(err, sizeof err, "invalid tessellation evaluation module or allocation failure");
+    }
+    if (w && (k.tex_u | k.tex_s)) {
+        o = vka_spv_img_retype(w, nb / 4, (uint32_t)vka_shader_tex_range(s) * DMSH_VK_STAGE_BINDINGS, k.tex_u, k.tex_s, &on, err, sizeof err);
+    } else {
+        o = w; w = NULL; on = nb / 4;
+    }
     if (o) { VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = on * 4, .pCode = o};
              VkResult r = vk.vkCreateShaderModule(V.dev, &ci, NULL, &mod); if (r) { snprintf(err, sizeof err, "vkCreateShaderModule %d", r); mod = VK_NULL_HANDLE; } }
     free(w); free(o);

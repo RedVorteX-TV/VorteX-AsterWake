@@ -71,6 +71,20 @@ DM_ENTITLEMENTS	path	`=<plist>` gives a prepared Xcode project another entitleme
 DM_ENV_FILE	path	`=<file>` makes `build_ipa.sh` bake its `KEY=VALUE` lines into the app as `dm/env.txt`, applied at boot; `Documents/env.txt` overrides them
 DM_ENV_FILE_KEYS	switch	Set by the iOS app and the Mac launcher at launch to the space-separated names an env file set; the settings screen keeps those values and shows them greyed out
 DM_ENV_LAUNCH_KEYS	switch	Set at launch by the Mac launcher (the launcher settings already in the environment) and the iOS app (every DM_* variable already in it) to the space-separated names; the settings screen keeps those values and shows them greyed out
+DM_ER_CUMULATIVE_OQ	switch	`0` keeps the constant samples-passed answer for Elden Ring Tarnished Edition, which reads a cumulative counter it never resets (default 1: counted queries start at its first report; from 0xm3trix/elden-native)
+DM_ER_DCX_LIB	path	liber_dcx.so, the Kraken decoder `shader_split.py` loads for Elden Ring's KRAK DCX shader archives (dm/third_party/ooz/er_dcx.cpp; `linux/tools/linux-pack.sh dcx` builds it, the Odin AppImage carries one)
+DM_ER_GRACE_QUADS	switch	`0` restores the cached triangle domain for the two-point Guidance of Grace ribbon in Tarnished Edition (live, default 1). Explicit game tessellation modes take precedence
+DM_ER_OUTPUT	player	`720` or `900`: Tarnished Edition 1.0.1's output framebuffer at that height (16:9) instead of 1080, in the launch image only. Unset keeps 1080
+DM_ER_PACING	switch	`0` disables the Turnip presentation adjustment for Elden Ring at 60 Hz (live, default 1). Requires `DM_ER_TIMING=60`, no `DM_FPS_LIMIT` and native frames
+DM_ER_PAIRED_OQ	switch	`1` measures only between Tarnished Edition's paired visibility reports (offsets 64 and 80 of a 128-byte slot), skipping draws between pairs (default 0)
+DM_ER_RAW	diagnostic	the value nvnTexture(Builder)GetRawStorageClass returns (default 1), for testing Tarnished Edition's texture pools
+DM_ER_RT_SERIAL	switch	`0` disables matching texture snapshots by image serial for open Vulkan passes in Tarnished Edition on Turnip (live at pass begin, default 1). View and hazard checks still apply
+DM_ER_SCENE	player	`50`, `62.5`, `75`, `87.5` or `100`: Tarnished Edition 1.0.1's dynamic resolution scale fixed at that percentage (launch image only). Unset keeps the game's own
+DM_ER_TESS_MODE	switch	`0` keeps the shader library's tessellation execution modes for Elden Ring instead of the NVN2 control sections' (live, default 1; vka_tess.h)
+DM_ER_TEXTURE_CLASS	diagnostic	the value nvnTexture(Builder)GetStorageClass returns (default 0), for testing Tarnished Edition's texture pools
+DM_ER_TIMING	player	`60` uses the 60 FPS frame time in place of the 40 FPS mode 13 in Tarnished Edition 1.0.1. Unset keeps the original timing. Applies at launch
+DM_ER_TRACE	diagnostic	set: logs Tarnished Edition's memory pool and texture initializations ([er] lines)
+DM_ER_TRIM	switch	`0` disables opening matching six-color geometry passes with three attachments when writes to the last three are masked in Tarnished Edition on Turnip (live at pass begin, default 1). A write to a masked target reopens the full pass
 DM_FASTBOOT	switch	`1` (test runs) sets the game profile's `fastboot_env` switches that are not set already: for Donkey Kong Bananza, A every 12 presented frames from the first one, `DM_MARK_DRAWS=3000` and `DM_MARK_KEYS_STOP=1`, so a run reaches the first level as fast as the game allows and logs when (android/TESTING.md, Fast test runs)
 DM_FD_LOG	diagnostic	`=<seconds>` logs, every that many seconds, the number and kinds of file descriptors the process has open
 DM_FIXED_TIME	switch	`=<seconds>`: the user clock always returns that time and the host time zone is pinned to UTC, for deterministic comparison
@@ -900,6 +914,7 @@ DM_VK_STORAGE_FIRST_USE	switch	`=0` (Android, Switch 2 games): an uncompressed t
 DM_VK_STRETCH	player	`1` (Android, live, off) the game's picture is stretched over the whole window instead of fitted with its aspect ratio kept (`vka_present_fit.h`); Game settings › Display › Stretch to screen and the in-game panel's Picture › Fit / Stretch set it, per game; the panel's change reaches the running game through `DM_CTL` and the launcher maps touches to the same rectangle
 DM_VK_SUBGROUP_GS	switch	`0` / `1` (Android, restart) `0`: the geometry stage runs one-lane subgroups; `1`: as the device reports; default 0 on Turnip (which computes subgroup operations wrong there), 1 on other drivers
 DM_VK_SUBGROUP_PIN	switch	`=<stage mask>` (Android, restart, default 1 = every stage that can) the stages (`VkShaderStageFlags`) whose subgroup size is pinned to the shader library's; `0` none
+DM_VK_SUBMIT_DEPTH	switch	`=<n>` submission slots in flight, 8 to 12 (live at the next submission; default 12 for Elden Ring, 8 otherwise)
 DM_VK_SWAP_RB	diagnostic	`=<n>` the present's red/blue swap (`vka_present.c vka_swap_rb`; default the profile's `DM_GAME_SWAP_RB`, else 0)
 DM_VK_SYNCLOG	diagnostic	`=<n>` (Android, live, 0 = off) logs the game's next n waits together with each submission's recording and queueing times and timestamp reports (`sync …` lines, one clock in ms)
 DM_VK_TAKEOVER_LOG	diagnostic	`=<n>` lines logging a texture taking over a GPU-drawn image (default 64)

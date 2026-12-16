@@ -146,6 +146,12 @@ typedef struct KrakenDecoder {
   size_t scratch_size;
 
   KrakenHeader hdr;
+
+  // Where the history of the LZ decoders (Kraken, Mermaid, Leviathan) starts in the output: 0, or the offset of the last
+  // 256 KB block whose header has the restart flag. Oodle's encoder sets that flag on a block it compressed with no
+  // history before it (Elden Ring Tarnished Edition's shader/*.dcx KRAK streams: every block), so matches and the first
+  // 8 raw bytes of the block's first chunk are relative to that block, as oozextract does (output_base)
+  int base;
 } KrakenDecoder;
 
 typedef struct BitReader {
@@ -4035,6 +4041,9 @@ bool Kraken_DecodeStep(struct KrakenDecoder *dec,
     if (!src)
       return false;
   }
+  if (offset == 0 || dec->hdr.restart_decoder)
+    dec->base = offset;
+  byte *lz_start = dst_start + dec->base;   // the history start the LZ decoders get (base, above)
 
   bool is_kraken_decoder = (dec->hdr.decoder_type == 6 || dec->hdr.decoder_type == 10 || dec->hdr.decoder_type == 12);
 
@@ -4071,7 +4080,7 @@ bool Kraken_DecodeStep(struct KrakenDecoder *dec,
 
   if (qhdr.compressed_size == 0) {
     if (qhdr.whole_match_distance != 0) {
-      if (qhdr.whole_match_distance > (uint32)offset)
+      if (qhdr.whole_match_distance > (uint32)(offset - dec->base))
         return false;
       Kraken_CopyWholeMatch(dst_start + offset, qhdr.whole_match_distance, dst_bytes_left);
     } else {
@@ -4094,7 +4103,7 @@ bool Kraken_DecodeStep(struct KrakenDecoder *dec,
   }
 
   if (dec->hdr.decoder_type == 6) {
-    n = Kraken_DecodeQuantum(dst_start + offset, dst_start + offset + dst_bytes_left, dst_start,
+    n = Kraken_DecodeQuantum(dst_start + offset, dst_start + offset + dst_bytes_left, lz_start,
                          src, src + qhdr.compressed_size,
                          dec->scratch, dec->scratch + dec->scratch_size);
   } else if (dec->hdr.decoder_type == 5) {
@@ -4113,11 +4122,11 @@ bool Kraken_DecodeStep(struct KrakenDecoder *dec,
     n = (int)Bitknit_Decode(src, src + qhdr.compressed_size, dst_start + offset, dst_start + offset + dst_bytes_left, dst_start, (struct BitknitState*)dec->scratch);
 
   } else if (dec->hdr.decoder_type == 10) {
-    n = Mermaid_DecodeQuantum(dst_start + offset, dst_start + offset + dst_bytes_left, dst_start,
+    n = Mermaid_DecodeQuantum(dst_start + offset, dst_start + offset + dst_bytes_left, lz_start,
                               src, src + qhdr.compressed_size,
                               dec->scratch, dec->scratch + dec->scratch_size);
   } else if (dec->hdr.decoder_type == 12) {
-    n = Leviathan_DecodeQuantum(dst_start + offset, dst_start + offset + dst_bytes_left, dst_start,
+    n = Leviathan_DecodeQuantum(dst_start + offset, dst_start + offset + dst_bytes_left, lz_start,
                                 src, src + qhdr.compressed_size,
                                 dec->scratch, dec->scratch + dec->scratch_size);
   } else {

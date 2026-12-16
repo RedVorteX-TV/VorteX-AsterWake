@@ -633,8 +633,10 @@ class App(Adw.Application):
                     if not self.bar: continue
                     a, b = int(m.group(1)), int(m.group(2)); self.bar.set_fraction((5 + 90 * a // b) / 100); self.step_lab.set_label(f'Shaders: {a} of {b}')
                 elif not self.bar: continue
+                elif (m := re.match(r'progress: (\d+)/(\d+)', l)) and int(m.group(2)):   # the split's file scan (shader_split.py): only the label moves, the stage is not the shader count
+                    self.step_lab.set_label(f'{getattr(self, "stage_lab", "Reading the game files")}: {int(m.group(1)):,} of {int(m.group(2)):,}')
                 elif 'rewriting' in l: self.bar.set_fraction(0.02); self.step_lab.set_label('Rewriting the game code…')
-                elif l.startswith('stage: '): self.step_lab.set_label(l[7:])
+                elif l.startswith('stage: '): self.stage_lab = l[7:]; self.step_lab.set_label(l[7:])
                 elif 'linux-pack' in l or 'translator' in l or 'ready:' in l: self.step_lab.set_label(l[:100])
             self.logf.flush(); return True
         rc = self.proc.wait() if self.proc else 1; self.logf.close(); llog(f'finished: {getattr(self, "what", "?")}: exit {rc}')

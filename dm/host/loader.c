@@ -742,7 +742,7 @@ static int render_cfg_row(const char *build) {
 // used for movies, forced 30 fps sections or the presentation interval.
 static void elden_timing(module_t *m) {
     const char *rate = getenv("DM_ER_TIMING");
-    if (!rate || (strcmp(rate, "60") && strcmp(rate, "40only")) || strcmp(m->build_id, "ae47a0f46afa8322153bc8541855a908")) return;
+    if (!rate || (strcmp(rate, "60") && strcmp(rate, "40only") && strcmp(rate, "40")) || strcmp(m->build_id, "ae47a0f46afa8322153bc8541855a908")) return;
     const size_t table = 0x344aa70;
     if (m->file_image_len < table + 40) return;
     uint32_t *steps = (uint32_t *)(m->base + table);
@@ -752,6 +752,12 @@ static void elden_timing(module_t *m) {
     }
     // Mode 4 (30 fps) too: it is the mode the game runs in on this host, menus and play alike (Odin 3, 2026-12-16: 33.3 ms a frame with only mode 13 changed, 16.7 ms in
     // the menus and 40-52 fps in play, GPU-bound, with both). DM_ER_TIMING=40only keeps mode 4 at 30 fps (only the 40 FPS mode runs at 60, as before)
+    // DM_ER_TIMING=40: the 60 FPS mode with a 40 FPS cap. Mode 4 (30 fps) takes mode 13's own 25 ms step, mode 13 keeps it: the game paces itself at 40 as in its 40 FPS mode
+    if (!strcmp(rate, "40")) {
+        steps[0] = steps[9];
+        LOG("ER timing: 40 fps frame time for modes 4 (30 fps) and 13 (40 fps)");
+        return;
+    }
     steps[9] = steps[1];
     int all = strcmp(rate, "40only") != 0;
     if (all) steps[0] = steps[1];

@@ -423,11 +423,22 @@ class App(Adw.Application):
             opts = profile_options(pack)
             if opts:
                 g = Adw.PreferencesGroup(title="This game's options", description='From the game profile. Most take effect at the next start.')
+                # Rows of one key with different values (Elden Ring's DM_ER_TIMING: 60 FPS, 60 FPS capped at 40) are a choice: turning one on turns the others off
+                same, busy = {}, [False]
                 for o in opts:
                     v = cur.get(o['key']); on = v is not None and (v == o['value'] or (o['value'] == '1' and v not in ('0', '')))   # (a 0 of a 1-option is off)
-                    sw = Adw.SwitchRow(title=o['label'], subtitle=o['help'] or None, active=on)
-                    def flip(s, _p, o=o): setter(o['key'])(o['value'] if s.get_active() else None)
-                    sw.connect('notify::active', flip); g.add(sw); rows[o['key']] = sw
+                    sw = Adw.SwitchRow(title=o['label'], subtitle=o['help'] or None, active=on); sw.opt_value = o['value']
+                    def flip(s, _p, o=o):
+                        if busy[0]: return
+                        setter(o['key'])(o['value'] if s.get_active() else None)
+                        if s.get_active():
+                            busy[0] = True
+                            for w in same[o['key']]:
+                                if w is not s: w.set_active(False)
+                            busy[0] = False
+                    sw.connect('notify::active', flip); g.add(sw); same.setdefault(o['key'], []).append(sw)
+                    if o['key'] not in rows: rows[o['key']] = sw
+                rows['.same'] = same
                 page.add(g)
             rec = Adw.PreferencesGroup(title='Recommended', description=self.rec_text(pack))
             b = Adw.ButtonRow(title='Use the recommended settings for this device'); b.connect('activated', lambda *_: self.apply_rec(path, pack, rows, i)); rec.add(b)
@@ -448,9 +459,12 @@ class App(Adw.Application):
         r = recommended(pack, getattr(self, 'dev', None))
         try: env_write(path, r, GAME_ENV_HEADER)
         except OSError as ex: self.tell(f'Could not save {tilde(path)}: {ex}'); return
+        same = rows.get('.same', {})
         for k, v in r.items():
             w = rows.get(k)
-            if isinstance(w, CycleRow): w.set_value(v)
+            if k in same and len(same[k]) > 1:
+                for s in same[k]: s.set_active(v is not None and v == s.opt_value)
+            elif isinstance(w, CycleRow): w.set_value(v)
             elif isinstance(w, Adw.SwitchRow): w.set_active(v is not None)
         self.tell('The recommended settings are on: ' + (', '.join(f'{k}={v}' for k, v in r.items() if v is not None) or 'the defaults'))
 

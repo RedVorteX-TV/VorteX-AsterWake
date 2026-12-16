@@ -26,7 +26,7 @@ Not merged: upstream's Android launcher (Java UI, app ID, icons), its Rust decod
 
 | line | effect |
 |---|---|
-| `DM_ER_TIMING=60` | the 30 FPS mode (the one the game runs in here) and the 40 FPS mode use the 60 FPS frame time (experimental 60 FPS); `40only` changes only the 40 FPS mode |
+| `DM_ER_TIMING=60` | the 30 FPS mode (the one the game runs in here) and the 40 FPS mode use the 60 FPS frame time (experimental 60 FPS); `40`: both modes use the 40 FPS frame time, a steady 40 FPS (Odin 3: 40.0 in play); `40only` changes only the 40 FPS mode |
 | `DM_ER_OUTPUT=720` or `900` | output framebuffer 1280×720 or 1600×900 instead of 1920×1080. Broken on this host: the DLSS network stays 1536×864 and the 3D picture is cut and enlarged; no launcher option |
 | `DM_ER_SCENE=50` … `100` | fixed dynamic resolution scale (50, 62.5, 75, 87.5, 100; default 50) of the 1920×1080 render targets. The game declares the DLSS network's one input size (768×432) whatever it renders, so the host's stand-in is told the real share (`DM_VK_DLSS_IN_PCT`, set to the same percentage): before 1.0.7 it took 768×432 of a 960×540 picture (3D enlarged by 1.25, character right of centre, smeared when the camera turns). `dynamic` keeps the game's own scale (shows the picture enlarged) |
 

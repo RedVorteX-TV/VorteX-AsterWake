@@ -104,6 +104,201 @@ static void quit_combo(int button, bool down) {
     if (g_quit_bits == 3u) { if (!g_quit_since) g_quit_since = SDL_GetTicks(); } else g_quit_since = 0;
 }
 
+// ---- The software keyboard (nn::swkbd::ShowKeyboard → front_text_input → nxhost_text_input_callback): Android shows the launcher's input box; here an on-screen
+// keyboard driven by the pad is drawn over the game, in the present's overlay (nxhost_overlay_set, vka_present.c), as one full-display block. The guest thread that
+// asked waits (the game's other threads and its presents go on, hle_swkbd.c); this thread draws it (SDL's software renderer, SDL's built-in 8x8 font: ASCII only)
+// and takes the pad while it is up. Elden Ring's character name was the first that needed it (2026-12-16: without a callback every request was a cancel, nothing shown).
+// A pad: d-pad / left stick move, A types the key, B deletes (B on an empty text cancels), Y space, X shift, + OK. A physical keyboard (or Steam's) types too.
+// Without the overlay (DM_VK_OVERLAY=0): zenity's entry box when there is one, else cancel
+int nxhost_overlay_set(int slot, const void *px, int w, int h, int stride);
+int nxhost_overlay_state(void);
+enum { OSK_COLS = 11, OSK_ROWS = 5, OSK_SHIFT = -1, OSK_SPACE = -2, OSK_DEL = -3, OSK_CANCEL = -4, OSK_OK = -5 };
+typedef struct { int row, col, span, ch; const char *label; } osk_key;
+static const char *const osk_rows[2][4] = {{"1234567890-", "qwertyuiop_", "asdfghjkl'@", "zxcvbnm,.!?"}, {"1234567890-", "QWERTYUIOP_", "ASDFGHJKL'@", "ZXCVBNM,.!?"}};
+static const osk_key osk_bottom[] = {{4, 0, 2, OSK_SHIFT, "Shift"}, {4, 2, 3, OSK_SPACE, "Space"}, {4, 5, 2, OSK_DEL, "Delete"}, {4, 7, 2, OSK_CANCEL, "Cancel"}, {4, 9, 2, OSK_OK, "OK"}};
+static struct {
+    pthread_mutex_t mu; pthread_cond_t cv;
+    int want, up, done, result;                    // want: a request waits for this thread; up: shown; done: answered (result 1 OK, 0 cancel)
+    char title[200], sub[400], text[1024]; int max, min;
+    int row, col, shift, dir, dir_x, dir_y; Uint64 next_repeat;   // the cursor, shift, the held direction (pad) and its repeat time
+    SDL_Surface *surf; SDL_Renderer *rnd;
+} g_osk = {PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER};
+static Uint32 g_osk_event;
+
+static osk_key osk_at(int row, int col) {
+    if (row == 4) { for (size_t i = 0; i < sizeof osk_bottom / sizeof *osk_bottom; i++) if (col >= osk_bottom[i].col && col < osk_bottom[i].col + osk_bottom[i].span) return osk_bottom[i]; }
+    osk_key k = {row, col, 1, (unsigned char)osk_rows[g_osk.shift][row][col], NULL}; return k;
+}
+static int u8_count(const char *s) { int n = 0; for (; *s; s++) n += ((unsigned char)*s & 0xC0) != 0x80; return n; }
+static void u8_pop(char *s) { size_t n = strlen(s); while (n && ((unsigned char)s[n - 1] & 0xC0) == 0x80) n--; if (n) n--; s[n] = 0; }
+static void osk_add(const char *t) {   // typed text, kept to the maximum (characters; the host cuts to UTF-16 units again)
+    for (const char *p = t; *p;) {
+        int k = (unsigned char)*p < 0x80 ? 1 : (unsigned char)*p < 0xE0 ? 2 : (unsigned char)*p < 0xF0 ? 3 : 4;
+        if ((g_osk.max > 0 && u8_count(g_osk.text) >= g_osk.max) || strlen(g_osk.text) + k >= sizeof g_osk.text) return;
+        strncat(g_osk.text, p, (size_t)k); p += k;
+    }
+}
+// Text for the 8x8 font: ASCII stays, accented Latin letters lose the accent, the rest is '?'
+static void ascii_of(const char *s, char *o, size_t cap) {
+    static const char *const from[] = {"á", "à", "â", "ä", "é", "è", "ê", "ë", "í", "ì", "î", "ï", "ó", "ò", "ô", "ö", "ú", "ù", "û", "ü", "ñ", "ç", "Á", "É", "Í", "Ó", "Ú", "Ñ", "¿", "¡", "’", "“", "”"};
+    static const char to[] = "aaaaeeeeiiiioooouuuuncAEIOUN?!'\"\"";
+    size_t n = 0;
+    while (*s && n + 1 < cap) {
+        if ((unsigned char)*s < 0x80) { o[n++] = *s >= 32 ? *s : ' '; s++; continue; }
+        size_t i, m = sizeof from / sizeof *from;
+        for (i = 0; i < m; i++) if (!strncmp(s, from[i], strlen(from[i]))) break;
+        if (i < m) { o[n++] = to[i]; s += strlen(from[i]); continue; }
+        o[n++] = '?'; s++; while (((unsigned char)*s & 0xC0) == 0x80) s++;
+    }
+    o[n] = 0;
+}
+static void osk_textline(float x, float y, float wmax, const char *s, int tail) {   // one line cut to wmax (logical units); tail: keep its end
+    char a[512]; ascii_of(s, a, sizeof a);
+    size_t fit = (size_t)(wmax / SDL_DEBUG_TEXT_FONT_CHARACTER_SIZE), n = strlen(a);
+    SDL_RenderDebugText(g_osk.rnd, x, y, n <= fit ? a : tail ? a + (n - fit) : (a[fit] = 0, a));
+}
+static void osk_fill(float x, float y, float w, float h, Uint8 r, Uint8 g, Uint8 b, Uint8 a) {
+    SDL_FRect f = {x, y, w, h}; SDL_SetRenderDrawColor(g_osk.rnd, r, g, b, a); SDL_RenderFillRect(g_osk.rnd, &f);
+}
+static void osk_draw(void) {
+    if (!g_osk.rnd) return;
+    SDL_Renderer *R = g_osk.rnd; int W = g_osk.surf->w, H = g_osk.surf->h;
+    float s = H / 360.0f; if (s < 1) s = 1;
+    float LW = W / s;   // logical width (360 logical rows)
+    SDL_SetRenderScale(R, 1, 1); SDL_SetRenderDrawBlendMode(R, SDL_BLENDMODE_NONE);
+    osk_fill(0, 0, (float)W, (float)H, 0, 0, 0, 150);   // the game, dimmed
+    SDL_SetRenderScale(R, s, s);
+    float px = (LW - 560) / 2, py = 36;
+    osk_fill(px, py, 560, 300, 28, 30, 38, 245);
+    SDL_SetRenderDrawBlendMode(R, SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(R, 240, 240, 240, 255); osk_textline(px + 10, py + 10, 540, g_osk.title[0] ? g_osk.title : "Enter text", 0);
+    SDL_SetRenderDrawColor(R, 160, 165, 180, 255); osk_textline(px + 10, py + 24, 540, g_osk.sub, 0);
+    osk_fill(px + 10, py + 40, 540, 22, 235, 235, 240, 255);
+    { char t[1100]; snprintf(t, sizeof t, "%s_", g_osk.text); SDL_SetRenderDrawColor(R, 10, 10, 15, 255); osk_textline(px + 16, py + 47, 470, t, 1); }
+    { char c[32]; int n = u8_count(g_osk.text); if (g_osk.max > 0) snprintf(c, sizeof c, "%d/%d", n, g_osk.max); else snprintf(c, sizeof c, "%d", n);
+      SDL_SetRenderDrawColor(R, n < g_osk.min ? 200 : 90, 90, 100, 255); SDL_RenderDebugText(R, px + 550 - 8.0f * strlen(c) - 6, py + 47, c); }
+    float kx = px + 5, ky = py + 74, cw = 50, rh = 40;
+    for (int r = 0; r < OSK_ROWS; r++)
+        for (int c = 0; c < OSK_COLS;) {
+            osk_key k = osk_at(r, c);
+            int sel = g_osk.row == r && g_osk.col >= k.col && g_osk.col < k.col + k.span;
+            int off = k.ch == OSK_OK && u8_count(g_osk.text) < g_osk.min;
+            SDL_SetRenderDrawBlendMode(R, SDL_BLENDMODE_NONE);
+            if (sel) osk_fill(kx + k.col * cw, ky + r * rh, k.span * cw - 4, rh - 4, 255, 190, 40, 255);
+            else if (k.ch == OSK_OK) osk_fill(kx + k.col * cw, ky + r * rh, k.span * cw - 4, rh - 4, off ? 60 : 40, off ? 62 : 120, off ? 70 : 220, 255);
+            else if (k.ch == OSK_SHIFT && g_osk.shift) osk_fill(kx + k.col * cw, ky + r * rh, k.span * cw - 4, rh - 4, 90, 110, 160, 255);
+            else osk_fill(kx + k.col * cw, ky + r * rh, k.span * cw - 4, rh - 4, 58, 62, 76, 255);
+            SDL_SetRenderDrawBlendMode(R, SDL_BLENDMODE_BLEND);
+            char l[8]; const char *lab = k.label ? k.label : (l[0] = (char)k.ch, l[1] = 0, l);
+            if (sel) SDL_SetRenderDrawColor(R, 0, 0, 0, 255); else if (off) SDL_SetRenderDrawColor(R, 120, 120, 130, 255); else SDL_SetRenderDrawColor(R, 245, 245, 250, 255);
+            SDL_RenderDebugText(R, kx + k.col * cw + (k.span * cw - 4 - 8.0f * strlen(lab)) / 2, ky + r * rh + (rh - 4 - 8) / 2, lab);
+            c = k.col + k.span;
+        }
+    SDL_SetRenderDrawColor(R, 160, 165, 180, 255);
+    SDL_RenderDebugText(R, px + 10, py + 282, "A type  B delete  Y space  X shift  + OK");
+    SDL_RenderPresent(R);
+    // premultiplied, as the overlay blends it (ONE, ONE_MINUS_SRC_ALPHA)
+    Uint8 *p = g_osk.surf->pixels;
+    for (int y = 0; y < H; y++) for (Uint8 *q = p + (size_t)y * g_osk.surf->pitch, *e = q + (size_t)W * 4; q < e; q += 4)
+        if (q[3] != 255) { q[0] = (Uint8)(q[0] * q[3] / 255); q[1] = (Uint8)(q[1] * q[3] / 255); q[2] = (Uint8)(q[2] * q[3] / 255); }
+    nxhost_overlay_set(0, p, W, H, g_osk.surf->pitch);
+}
+static void osk_close(int result) {
+    nxhost_overlay_set(0, NULL, 0, 0, 0);
+    if (g_osk.rnd) SDL_DestroyRenderer(g_osk.rnd);
+    if (g_osk.surf) SDL_DestroySurface(g_osk.surf);
+    g_osk.rnd = NULL; g_osk.surf = NULL;
+    if (g_win) SDL_StopTextInput(g_win);
+    fprintf(stderr, "[front] keyboard: %s\n", result ? "OK" : "cancel");
+    pthread_mutex_lock(&g_osk.mu); g_osk.up = 0; g_osk.result = result; g_osk.done = 1; pthread_cond_broadcast(&g_osk.cv); pthread_mutex_unlock(&g_osk.mu);
+}
+static void osk_open(void) {
+    pthread_mutex_lock(&g_osk.mu); g_osk.want = 0; g_osk.up = 1; pthread_mutex_unlock(&g_osk.mu);
+    int W = g_anw.width > 0 ? g_anw.width : 1280, H = g_anw.height > 0 ? g_anw.height : 720;
+    g_osk.surf = SDL_CreateSurface(W, H, SDL_PIXELFORMAT_RGBA32);
+    g_osk.rnd = g_osk.surf ? SDL_CreateSoftwareRenderer(g_osk.surf) : NULL;
+    if (!g_osk.rnd) { fprintf(stderr, "[RED] [front] keyboard: no software renderer (%s): cancel\n", SDL_GetError()); osk_close(0); return; }
+    g_osk.row = 1; g_osk.col = 0; g_osk.shift = g_osk.text[0] == 0; g_osk.dir = 0;   // a name starts with a capital
+    SDL_StartTextInput(g_win);
+    fprintf(stderr, "[front] keyboard up: '%s' (max %d, min %d)\n", g_osk.title, g_osk.max, g_osk.min);
+    osk_draw();
+}
+static void osk_move(int dx, int dy) {
+    if (dy) { g_osk.row = (g_osk.row + dy + OSK_ROWS) % OSK_ROWS; }
+    if (dx) { osk_key k = osk_at(g_osk.row, g_osk.col); g_osk.col = dx > 0 ? (k.col + k.span) % OSK_COLS : (k.col + OSK_COLS - 1) % OSK_COLS; g_osk.col = osk_at(g_osk.row, g_osk.col).col; }
+}
+static void osk_press(int ch) {
+    switch (ch) {
+    case OSK_SHIFT: g_osk.shift ^= 1; break;
+    case OSK_SPACE: osk_add(" "); break;
+    case OSK_DEL: u8_pop(g_osk.text); break;
+    case OSK_CANCEL: osk_close(0); return;
+    case OSK_OK: if (u8_count(g_osk.text) >= g_osk.min) { osk_close(1); return; } break;
+    default: { char t[2] = {(char)ch, 0}; osk_add(t); if (g_osk.shift && u8_count(g_osk.text) == 1) g_osk.shift = 0; }   // the capital of a name: one letter
+    }
+    osk_draw();
+}
+static void osk_button(int b) {
+    switch (b) {
+    case SDL_GAMEPAD_BUTTON_DPAD_UP: g_osk.dir = 1; g_osk.dir_x = 0; g_osk.dir_y = -1; break;
+    case SDL_GAMEPAD_BUTTON_DPAD_DOWN: g_osk.dir = 1; g_osk.dir_x = 0; g_osk.dir_y = 1; break;
+    case SDL_GAMEPAD_BUTTON_DPAD_LEFT: g_osk.dir = 1; g_osk.dir_x = -1; g_osk.dir_y = 0; break;
+    case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: g_osk.dir = 1; g_osk.dir_x = 1; g_osk.dir_y = 0; break;
+    case SDL_GAMEPAD_BUTTON_SOUTH: osk_press(osk_at(g_osk.row, g_osk.col).ch); return;
+    case SDL_GAMEPAD_BUTTON_EAST: if (g_osk.text[0]) osk_press(OSK_DEL); else osk_close(0); return;
+    case SDL_GAMEPAD_BUTTON_NORTH: osk_press(OSK_SPACE); return;
+    case SDL_GAMEPAD_BUTTON_WEST: osk_press(OSK_SHIFT); return;
+    case SDL_GAMEPAD_BUTTON_START: osk_press(OSK_OK); return;
+    default: return;
+    }
+    osk_move(g_osk.dir_x, g_osk.dir_y); g_osk.next_repeat = SDL_GetTicks() + 380; osk_draw();
+}
+static void osk_stick(int axis, int v) {   // the left stick as a d-pad (the same repeat)
+    static int sx, sy;
+    if (axis == SDL_GAMEPAD_AXIS_LEFTX) sx = v > 20000 ? 1 : v < -20000 ? -1 : (v > 12000 || v < -12000) ? sx : 0;
+    else if (axis == SDL_GAMEPAD_AXIS_LEFTY) sy = v > 20000 ? 1 : v < -20000 ? -1 : (v > 12000 || v < -12000) ? sy : 0;
+    else return;
+    int dx = sy ? 0 : sx, dy = sy;
+    if (!dx && !dy) { if (g_osk.dir == 2) g_osk.dir = 0; return; }
+    if (g_osk.dir == 2 && dx == g_osk.dir_x && dy == g_osk.dir_y) return;
+    g_osk.dir = 2; g_osk.dir_x = dx; g_osk.dir_y = dy; osk_move(dx, dy); g_osk.next_repeat = SDL_GetTicks() + 380; osk_draw();
+}
+static void osk_repeat(void) {
+    if (!g_osk.dir || SDL_GetTicks() < g_osk.next_repeat) return;
+    osk_move(g_osk.dir_x, g_osk.dir_y); g_osk.next_repeat = SDL_GetTicks() + 110; osk_draw();
+}
+// The guest thread's request (front_text_input → android_text_input, which holds the game's input around it): 1 OK (out filled), 0 cancel
+static int zenity_entry(const char *title, const char *initial, char *out, int out_cap) {
+    if (system("command -v zenity >/dev/null 2>&1")) return 0;
+    char cmd[1600], t[400], i[1100]; size_t n = 0;
+    for (const char *s = title && *title ? title : "Enter text"; *s && n + 5 < sizeof t; s++) { if (*s == '\'') { memcpy(t + n, "'\\''", 4); n += 4; } else t[n++] = *s; } t[n] = 0; n = 0;
+    for (const char *s = initial ? initial : ""; *s && n + 5 < sizeof i; s++) { if (*s == '\'') { memcpy(i + n, "'\\''", 4); n += 4; } else i[n++] = *s; } i[n] = 0;
+    snprintf(cmd, sizeof cmd, "zenity --entry --title=Asterwake --text='%s' --entry-text='%s' 2>/dev/null", t, i);
+    FILE *f = popen(cmd, "r"); if (!f) return 0;
+    if (!fgets(out, out_cap, f)) out[0] = 0;
+    int r = pclose(f); out[strcspn(out, "\n")] = 0;
+    return r == 0;
+}
+static int text_input(void *ctx, const char *title, const char *sub, const char *guide, const char *initial, int max_chars, int min_chars, char *out, int out_cap) {
+    (void)ctx;
+    if (nxhost_overlay_state() < 0) { fprintf(stderr, "[RED] [front] keyboard: no overlay to draw it in (DM_VK_OVERLAY=0?): zenity's box\n"); return zenity_entry(title, initial, out, out_cap); }
+    pthread_mutex_lock(&g_osk.mu);
+    while (g_osk.want || g_osk.up) pthread_cond_wait(&g_osk.cv, &g_osk.mu);   // one at a time
+    snprintf(g_osk.title, sizeof g_osk.title, "%s", title);
+    snprintf(g_osk.sub, sizeof g_osk.sub, "%s", sub && *sub ? sub : guide ? guide : "");
+    snprintf(g_osk.text, sizeof g_osk.text, "%s", initial ? initial : "");
+    g_osk.max = max_chars; g_osk.min = min_chars; g_osk.want = 1; g_osk.done = 0;
+    pthread_mutex_unlock(&g_osk.mu);
+    SDL_Event e = {0}; e.type = g_osk_event; SDL_PushEvent(&e);
+    pthread_mutex_lock(&g_osk.mu);
+    while (!g_osk.done) pthread_cond_wait(&g_osk.cv, &g_osk.mu);
+    int r = g_osk.result;
+    if (r) snprintf(out, (size_t)out_cap, "%s", g_osk.text);
+    g_osk.done = 0; pthread_cond_broadcast(&g_osk.cv);
+    pthread_mutex_unlock(&g_osk.mu);
+    return r;
+}
+
 static void *front_thread(void *arg) {
     (void)arg;
     SDL_SetAppMetadata("Asterwake", NULL, "dev.asterwake.linux");
@@ -134,10 +329,29 @@ static void *front_thread(void *arg) {
       SDL_free(j); }
     nxhost_touch_controls_enable(false);   // no on-screen controls are drawn here: every touch goes to the game
     nxhost_rumble_callback(rumble, NULL);
+    g_osk_event = SDL_RegisterEvents(1);
+    if (g_osk_event) nxhost_text_input_callback(text_input, NULL);
     for (SDL_Event e;;) {
-        int got = SDL_WaitEventTimeout(&e, 250);   // (a timeout so a held quit combo is seen without a new event)
+        int got = SDL_WaitEventTimeout(&e, g_osk.up ? 30 : 250);   // (a timeout so a held quit combo and the keyboard's held direction are seen without a new event)
         if (g_quit_since && SDL_GetTicks() - g_quit_since >= QUIT_HOLD_MS) { g_quit_since = 0; quit("Select+Start held 2 s"); }
+        if (g_osk.up) osk_repeat();
         if (!got) continue;
+        if (g_osk_event && e.type == g_osk_event) { if (g_osk.want) osk_open(); continue; }
+        if (g_osk.up) switch (e.type) {   // the keyboard takes the pad and the keys while it is up (the game gets none of them: the host holds its input too)
+        case SDL_EVENT_GAMEPAD_BUTTON_DOWN: osk_button(e.gbutton.button); quit_combo(e.gbutton.button, true); continue;
+        case SDL_EVENT_GAMEPAD_BUTTON_UP: { int b = e.gbutton.button; if (b >= SDL_GAMEPAD_BUTTON_DPAD_UP && b <= SDL_GAMEPAD_BUTTON_DPAD_RIGHT && g_osk.dir == 1) g_osk.dir = 0;
+                                            quit_combo(b, false); continue; }
+        case SDL_EVENT_GAMEPAD_AXIS_MOTION: osk_stick(e.gaxis.axis, e.gaxis.value); continue;
+        case SDL_EVENT_TEXT_INPUT: osk_add(e.text.text); osk_draw(); continue;
+        case SDL_EVENT_KEY_DOWN:
+            if (e.key.key == SDLK_BACKSPACE) osk_press(OSK_DEL);
+            else if (e.key.key == SDLK_RETURN || e.key.key == SDLK_KP_ENTER) osk_press(OSK_OK);
+            else if (e.key.key == SDLK_ESCAPE && !(e.key.mod & SDL_KMOD_SHIFT)) osk_close(0);
+            else if (e.key.key == SDLK_ESCAPE) quit("Shift+Esc");
+            continue;
+        case SDL_EVENT_FINGER_DOWN: case SDL_EVENT_FINGER_MOTION: case SDL_EVENT_FINGER_UP: case SDL_EVENT_FINGER_CANCELED: continue;
+        default: break;
+        }
         switch (e.type) {
         case SDL_EVENT_QUIT: quit("window closed"); break;
         case SDL_EVENT_KEY_DOWN: if (e.key.key == SDLK_ESCAPE && (e.key.mod & SDL_KMOD_SHIFT)) quit("Shift+Esc"); break;

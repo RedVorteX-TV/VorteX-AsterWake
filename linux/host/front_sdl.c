@@ -299,6 +299,14 @@ static int text_input(void *ctx, const char *title, const char *sub, const char 
     return r;
 }
 
+// Test switch NX_TEST_OSK=<seconds>: that long after the window, the keyboard is asked for as the game would ("Name", max 16, min 1), and the answer is logged
+static void *osk_test(void *arg) {
+    (void)arg; sleep((unsigned)atoi(getenv("NX_TEST_OSK")));
+    char out[256] = ""; int r = text_input(NULL, "Enter your character's name", "", "", "", 16, 1, out, sizeof out);
+    fprintf(stderr, "[front] NX_TEST_OSK: %s '%s'\n", r ? "OK" : "cancel", out);
+    return NULL;
+}
+
 static void *front_thread(void *arg) {
     (void)arg;
     SDL_SetAppMetadata("Asterwake", NULL, "dev.asterwake.linux");
@@ -331,6 +339,7 @@ static void *front_thread(void *arg) {
     nxhost_rumble_callback(rumble, NULL);
     g_osk_event = SDL_RegisterEvents(1);
     if (g_osk_event) nxhost_text_input_callback(text_input, NULL);
+    if (g_osk_event && getenv("NX_TEST_OSK")) { pthread_t t; if (!pthread_create(&t, NULL, osk_test, NULL)) pthread_detach(t); }
     for (SDL_Event e;;) {
         int got = SDL_WaitEventTimeout(&e, g_osk.up ? 30 : 250);   // (a timeout so a held quit combo and the keyboard's held direction are seen without a new event)
         if (g_quit_since && SDL_GetTicks() - g_quit_since >= QUIT_HOLD_MS) { g_quit_since = 0; quit("Select+Start held 2 s"); }

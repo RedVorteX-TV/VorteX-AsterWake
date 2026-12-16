@@ -742,16 +742,20 @@ static int render_cfg_row(const char *build) {
 // used for movies, forced 30 fps sections or the presentation interval.
 static void elden_timing(module_t *m) {
     const char *rate = getenv("DM_ER_TIMING");
-    if (!rate || strcmp(rate, "60") || strcmp(m->build_id, "ae47a0f46afa8322153bc8541855a908")) return;
+    if (!rate || (strcmp(rate, "60") && strcmp(rate, "40only")) || strcmp(m->build_id, "ae47a0f46afa8322153bc8541855a908")) return;
     const size_t table = 0x344aa70;
     if (m->file_image_len < table + 40) return;
     uint32_t *steps = (uint32_t *)(m->base + table);
-    if (steps[1] != 0x3c888889u || steps[9] != 0x3ccccccdu) {
+    if (steps[0] != 0x3d088889u || steps[1] != 0x3c888889u || steps[9] != 0x3ccccccdu) {
         LOG("[RED] ER timing: unexpected frame time table, keeping original timings");
         return;
     }
+    // Mode 4 (30 fps) too: it is the mode the game runs in on this host, menus and play alike (Odin 3, 2026-12-16: 33.3 ms a frame with only mode 13 changed, 16.7 ms in
+    // the menus and 40-52 fps in play, GPU-bound, with both). DM_ER_TIMING=40only keeps mode 4 at 30 fps (only the 40 FPS mode runs at 60, as before)
     steps[9] = steps[1];
-    LOG("ER timing: mode 13 uses 60 fps instead of 40");
+    int all = strcmp(rate, "40only") != 0;
+    if (all) steps[0] = steps[1];
+    LOG("ER timing: 60 fps frame time for %s", all ? "modes 4 (30 fps) and 13 (40 fps)" : "mode 13 (40 fps)");
 }
 
 // Tarnished Edition 1.0.1. Apply to the private launch image only. The prepared
@@ -768,7 +772,12 @@ static void elden_resolution(module_t *m) {
             LOG("ER resolution: output %ux%u", w, h);
         } else LOG("[RED] ER resolution: unrecognized framebuffer defaults");
     }
-    if (!scene || !*scene) return;
+    // The scene scale defaults to 50 %: the game's DLSS network is 1/2 (method 0, 768x432 into 1536x864) and the host reports that one input size (hle_nvn.c
+    // nvnDlssNetworkBuilderGetOptimalSettings), so the game declares 768x432 whatever it renders. Its dynamic scale renders at up to 100 % here, and the stand-in then
+    // scaled the top-left quarter of the scene to the whole picture (the 3D view cut and twice too large; 75 %: 1.5 times). At 50 % render and declared size agree.
+    // DM_ER_SCENE=dynamic keeps the game's own scale
+    if (!scene || !*scene) scene = "50";
+    if (!strcmp(scene, "dynamic")) return;
     // DRS publishes current and historical scale factors together. Keep them
     // consistent so temporal effects and the viewport use the same resolution.
     static const uint32_t expected[] = {0x1e220983, 0x1e210841, 0x1e200840, 0x1e280844, 0x1e290842};

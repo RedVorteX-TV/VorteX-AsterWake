@@ -21,6 +21,6 @@ mem_used	0x5600000
 # Use the host's adjustable presentation limiter without changing resolution or game code.
 fps_limit	60
 fps_limit_present	1
-# Game window options (launcher_core.profile_options): the launch-image switches of dm/host/loader.c (elden_timing, elden_resolution)
-option	DM_ER_TIMING	60 FPS (experimental)	The game's 40 FPS mode runs with the 60 FPS frame time. Choose the 40 FPS / frame rate mode in the game's own graphics settings	restart	value=60
-option	DM_ER_OUTPUT	Output 720p	The game draws its output at 1280x720 instead of 1920x1080: less GPU work, softer picture	restart	value=720
+# Game window options (launcher_core.profile_options): the launch-image switches of dm/host/loader.c (elden_timing). DM_ER_OUTPUT=720 has no option: at 720p the
+# 3D picture is cut and enlarged (the DLSS network stays 1536x864), see README.md
+option	DM_ER_TIMING	60 FPS (experimental)	The game runs with the 60 FPS frame time instead of 30 (and of its 40 FPS mode). Menus reach 60; in play the Odin 3 gives about 50 FPS	restart	value=60

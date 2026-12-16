@@ -26,8 +26,8 @@ Not merged: upstream's Android launcher (Java UI, app ID, icons), its Rust decod
 
 | line | effect |
 |---|---|
-| `DM_ER_TIMING=60` | the 40 FPS mode uses the 60 FPS frame time (experimental 60 FPS) |
-| `DM_ER_OUTPUT=720` or `900` | output framebuffer 1280×720 or 1600×900 instead of 1920×1080 |
-| `DM_ER_SCENE=50` … `100` | fixed dynamic resolution scale (50, 62.5, 75, 87.5, 100) |
+| `DM_ER_TIMING=60` | the 30 FPS mode (the one the game runs in here) and the 40 FPS mode use the 60 FPS frame time (experimental 60 FPS); `40only` changes only the 40 FPS mode |
+| `DM_ER_OUTPUT=720` or `900` | output framebuffer 1280×720 or 1600×900 instead of 1920×1080. Broken on this host: the DLSS network stays 1536×864 and the 3D picture is cut and enlarged; no launcher option |
+| `DM_ER_SCENE=50` … `100` | fixed dynamic resolution scale (50, 62.5, 75, 87.5, 100). Default 50: the host's DLSS stand-in takes the 1/2 input the game declares, so any other scale, and the game's own dynamic scale (`dynamic`), shows the 3D picture enlarged (100 %: the top-left quarter) |
 
 Every `DM_ER_*` switch is in docs/env_switches.tsv.

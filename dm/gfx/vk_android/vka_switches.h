@@ -95,6 +95,7 @@
     X(DM_VK_DISP_OBJ,            VKS_AT_USE, env, draw, "", 0, "=<hex key>[,…] or 1: (Android, restart) takes each dispatch of those shaders as one object's, known by the...") \
     X(DM_VK_DISP_OBJ_EVERY,      600, live, draw, "", 0, "=<frames>: with DM_VK_DISP_OBJ, the frames between its lines (default 600)") \
     X(DM_VK_DLSS,                3, live, present, "", 0, "what draws NVN2's DLSS in place of the network (vka_dlss.c): 4 FSR 3.1 (vka_fsr3.c; FSR 1 when its inputs do...") \
+    X(DM_VK_DLSS_IN_PCT,         0, live, present, "", 0, "=<1..100>: the DLSS stand-in's input rectangle is that share of the colour texture instead of the size the game declares (Elden Ring: the fixed scene scale; 0 = the game's)") \
     X(DM_VK_DLSS_JX,             1, live, present, "", 0, "the sign of the DLSS jitter's x for the stand-in upscalers (default 1; -1 for A/B)") \
     X(DM_VK_DLSS_JY,             1, live, present, "", 0, "the sign of the DLSS jitter's y for the stand-in upscalers (default 1; -1 for A/B)") \
     X(DM_VK_DLSS_SHARP,          15, live, present, "", 0, "=<0..100>: the DLSS stand-in's RCAS sharpening; the launcher's Temporal sharpness (0..30) for dlss_standin...") \

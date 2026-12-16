@@ -1911,6 +1911,16 @@ static void dlss_eval(const p_dlss *o) {
     vka_tex_own(d, g_cb);
     uint32_t sl = 0, dl = 0; if (!vka_img_lv(s, &sl) || !vka_img_lv(d, &dl)) return;
     int iw = o->iw > 0 ? o->iw : (int)s->w, ih = o->ih > 0 ? o->ih : (int)s->h, ow = o->ow > 0 ? o->ow : (int)d->w, oh = o->oh > 0 ? o->oh : (int)d->h;
+    {   // DM_VK_DLSS_IN_PCT=<1..100>: the input rectangle is that share of the colour texture, whatever the game declares. Elden Ring (loader.c elden_resolution) declares
+        // the network's one input size (768x432 of 1536x864) while it renders its fixed scale of its 1920x1080 targets (50 %: 960x540, the size its motion vector scale
+        // -540 names): the declared rectangle cut and enlarged the picture by 1.25 and the temporal pass reprojected with motion divided by the wrong size
+        float pct = VKA_ENVF("DM_VK_DLSS_IN_PCT", 0);
+        if (pct > 0 && pct <= 100) {
+            int nw = (int)(s->w * pct / 100 + 0.5f), nh = (int)(s->h * pct / 100 + 0.5f);
+            static int lw, lh; if (nw != lw || nh != lh) { lw = nw; lh = nh; VLOGQ(present, "DLSS stand-in: input %dx%d (DM_VK_DLSS_IN_PCT %.1f of %ux%u; the game declared %dx%d)", nw, nh, pct, s->w, s->h, iw, ih); }
+            if (nw > 0 && nh > 0) iw = nw, ih = nh;
+        }
+    }
     int sx = o->base[DLSS_COLOR][0], sy = o->base[DLSS_COLOR][1], dx = o->base[DLSS_OUTPUT][0], dy = o->base[DLSS_OUTPUT][1];
     if (sx < 0 || sy < 0 || dx < 0 || dy < 0 || sx + iw > (int)s->w || sy + ih > (int)s->h || dx + ow > (int)d->w || dy + oh > (int)d->h) {
         VRED_ONCE("DLSS stand-in: rectangles past the textures (input %d,%d %dx%d of %ux%u, output %d,%d %dx%d of %ux%u): clamped", sx, sy, iw, ih, s->w, s->h, dx, dy, ow, oh, d->w, d->h);

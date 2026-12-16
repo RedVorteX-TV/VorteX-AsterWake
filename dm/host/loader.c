@@ -791,7 +791,10 @@ static void elden_resolution(module_t *m) {
         }
         for (unsigned i = 0; i < sizeof expected / sizeof expected[0]; i++)
             scale[i] = (0x1e2c1000u + k * 0x8000u) | (expected[i] & 31u); // fmov Sd, #scale
-        LOG("ER resolution: scene %s%%", choices[k]);
+        // The game still declares the network's one input size (768x432) to DLSS, whatever its scale: the stand-in takes this share of the 1920x1080 colour target
+        // instead (vka_exec.c dlss_eval), or the picture is cut and enlarged (50 %: by 1.25, the character right of centre) and motion reprojected at the wrong size
+        if (!getenv("DM_VK_DLSS_IN_PCT")) setenv("DM_VK_DLSS_IN_PCT", choices[k], 1);
+        LOG("ER resolution: scene %s%% (DLSS stand-in input %s%% of the colour target)", choices[k], getenv("DM_VK_DLSS_IN_PCT"));
         return;
     }
 }

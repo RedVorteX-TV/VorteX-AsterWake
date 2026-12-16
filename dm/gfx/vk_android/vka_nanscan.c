@@ -30,7 +30,7 @@ typedef struct { rec_t r[MAXR]; int n; res_t *res; VkDeviceSize off; } batch_t;
 static batch_t g_b[NBATCH]; static unsigned g_bi; static vka_span g_res;
 static VkPipeline g_pipe, g_pipe3, g_fetch; static VkPipelineLayout g_lay; static VkDescriptorSetLayout g_dsl;
 static uint32_t g_pass; static uint64_t g_pvs[NKEY], g_pfs[NKEY]; static uint32_t g_pn, g_pdraws, g_d0;   // g_pdraws: draws of the game's pass so far, g_d0: the segment's first
-static uint64_t g_probe, g_from_frame; static uint32_t g_big; static int g_split, g_nsplit; static uint32_t g_step = 64, g_from, g_to = UINT32_MAX; static uint64_t g_only;
+static uint64_t g_probe, g_from_frame, g_every; static uint32_t g_big; static int g_split, g_nsplit; static uint32_t g_step = 64, g_from, g_to = UINT32_MAX; static uint64_t g_only;
 static _Atomic int g_lines; static int g_maxl = 200;
 static uint32_t g_ts_gen = UINT32_MAX; static uint64_t g_ts_keys[NKEY], g_ts_last[NKEY]; static int g_ts_n; static _Atomic int g_ts_lines;   // DM_VK_TEX_STATS (replay thread)
 static struct { uint64_t fs; int bind, tid; } g_ts_seen[512]; static int g_ts_nseen;   // DM_VK_TEX_STATS: descriptions logged
@@ -47,6 +47,9 @@ int vka_nan_on(void) {
     const char *bg = getenv("DM_VK_NANSCAN_BIG"); float bf = bg ? strtof(bg, NULL) : 0;   // finite texels above this count as infinite: values out of a shader's range
     if (v && bf > 0) { memcpy(&g_big, &bf, 4); VLOG("DM_VK_NANSCAN_BIG: texels above %g count as infinite", bf); }
     const char *ml = getenv("DM_VK_NANSCAN_LINES"); if (ml && atoi(ml) > 0) g_maxl = atoi(ml);   // the lines logged in all (default 200)
+    // DM_VK_NANSCAN_EVERY=<n> (restart): only every n-th frame is scanned, so a player can leave the scan on and play: a surface that turns black and stays black is caught
+    // within n frames (Elden Ring's armour after a hit)
+    const char *ev = getenv("DM_VK_NANSCAN_EVERY"); if (v && ev && atoi(ev) > 1) { g_every = (uint64_t)atoi(ev); VLOG("DM_VK_NANSCAN_EVERY: one frame in %llu scanned", (unsigned long long)g_every); }
     const char *ff = getenv("DM_VK_NANSCAN_FROM"); if (v && ff) { g_from_frame = strtoull(ff, NULL, 10); VLOG("DM_VK_NANSCAN_FROM: scans from frame %llu", (unsigned long long)g_from_frame); }
     return v;
 }
@@ -225,7 +228,7 @@ void vka_nan_pass(VkCommandBuffer cb, vka_img *const *ims, const uint32_t *lvs, 
     batch_t *b = &g_b[g_bi % NBATCH];
     int split = g_split; g_split = 0;
     uint32_t pass = split ? g_pass : g_pass++;
-    if (vka_frame() < g_from_frame) { g_pn = 0; g_pdraws = 0; g_d0 = 0; return; }   // DM_VK_NANSCAN_FROM: not yet
+    if (vka_frame() < g_from_frame || (g_every && vka_frame() % g_every)) { g_pn = 0; g_pdraws = 0; g_d0 = 0; return; }   // DM_VK_NANSCAN_FROM: not yet; _EVERY: not this frame
     if (!ready()) return;
     if (!g_astc_state) { g_astc_state = -1; astc_check(cb); }
     int any = 0;
@@ -241,7 +244,7 @@ void vka_nan_pass(VkCommandBuffer cb, vka_img *const *ims, const uint32_t *lvs, 
 // After a dispatch (DM_VK_NANSCAN): its float storage images, level 0 (each layer up to 6, a 3D one whole), logged as a pass whose only shader is the compute shader (vertex 0)
 void vka_nan_dispatch(VkCommandBuffer cb, uint64_t key, vka_img *const *ims, int n) {
     batch_t *b = &g_b[g_bi % NBATCH];
-    if (vka_frame() < g_from_frame || !ready()) return;
+    if (vka_frame() < g_from_frame || (g_every && vka_frame() % g_every) || !ready()) return;
     uint64_t pvs[NKEY], pfs[NKEY]; uint32_t pn = g_pn, pd = g_pdraws, d0 = g_d0; memcpy(pvs, g_pvs, sizeof pvs); memcpy(pfs, g_pfs, sizeof pfs);   // (an open game pass's draws: kept)
     g_pvs[0] = 0; g_pfs[0] = key; g_pn = 1; g_pdraws = 1; g_d0 = 0;
     int any = 0;

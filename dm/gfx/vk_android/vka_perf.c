@@ -174,12 +174,23 @@ void vka_perf_frame(double period_s) {
 // panel's refresh show whether the panel runs below the game's rate (vka_present.c frame_rate, DM_VK_FRAME_RATE_HOLD)
 void vka_worker_waits(uint64_t *room_ns, uint64_t *sub_ns); uint64_t vka_worker_sub_cpu(void); void mtl_stats(uint64_t *passes, uint64_t *draws);
 const char *vka_floor_state(int *pct, int *res); void vka_present_rates(int *fps, double *hz);
-static int pace_thermal(float *headroom) {   // the thermal status (-1: not available) and the headroom (NaN when the platform has none)
-    static int looked; static void *mgr; static int (*st)(void *); static float (*hr)(void *, int);
-    if (!looked) { looked = 1; void *h = dlopen("libandroid.so", RTLD_NOW); void *(*acq)(void) = h ? (void *(*)(void))dlsym(h, "AThermal_acquireManager") : NULL;
-                   if (acq) { mgr = acq(); st = (int (*)(void *))dlsym(h, "AThermal_getCurrentThermalStatus"); hr = (float (*)(void *, int))dlsym(h, "AThermal_getThermalHeadroom"); } }
-    *headroom = mgr && hr ? hr(mgr, 0) : __builtin_nanf("");
-    return mgr && st ? st(mgr) : -1;
+static void *thermal_mgr;
+static int (*thermal_status)(void *);
+static float (*thermal_headroom)(void *, int);
+static void thermal_init(void) {
+    void *h = dlopen("libandroid.so", RTLD_NOW);
+    void *(*acq)(void) = h ? (void *(*)(void))dlsym(h, "AThermal_acquireManager") : NULL;
+    if (!acq) return;
+    thermal_mgr = acq();
+    thermal_status = (int (*)(void *))dlsym(h, "AThermal_getCurrentThermalStatus");
+    thermal_headroom = (float (*)(void *, int))dlsym(h, "AThermal_getThermalHeadroom");
+}
+// The presentation and profiling threads share one manager. Only profiling requests headroom.
+int vka_thermal(float *headroom) {
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, thermal_init);
+    if (headroom) *headroom = thermal_mgr && thermal_headroom ? thermal_headroom(thermal_mgr, 0) : __builtin_nanf("");
+    return thermal_mgr && thermal_status ? thermal_status(thermal_mgr) : -1;
 }
 static void pace_cpu(char *b, size_t n) {   // "now/cap" MHz of each cpufreq policy
     size_t o = 0; b[0] = 0;
@@ -264,7 +275,7 @@ static void pace_tick(double period_s) {
     double s = (now - P.t0) / 1e9, nf = f > P.f0 ? (double)(f - P.f0) : 0;
     char itv[96], cpus[160], gpus[48]; vkpace_intervals(&P, itv, sizeof itv); pace_cpu(cpus, sizeof cpus); pace_gpu(gpus, sizeof gpus);
     int fl = -1, flr = 0; const char *fk = vka_floor_state(&fl, &flr); int wfps = 0; double hz = 0; vka_present_rates(&wfps, &hz);
-    float head; int th = pace_thermal(&head);
+    float head; int th = vka_thermal(&head);
     int pct = H.report2 && H.wd_create && H.wd_gpu && VKA_ENV("DM_VK_ADPF_GPU", 1) ? span_pct() : 0;
     pthread_mutex_lock(&g_mu); int have = g_state > 0 && g_s; int64_t tg = g_target; pthread_mutex_unlock(&g_mu);   // (other threads join the session under g_mu)
     char adpf[64]; if (!have) snprintf(adpf, sizeof adpf, "no session"); else if (pct) snprintf(adpf, sizeof adpf, "span against %.1f ms", tg / 1e6); else snprintf(adpf, sizeof adpf, "present period against %.1f ms", tg / 1e6);

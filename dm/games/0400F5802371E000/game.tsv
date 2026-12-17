@@ -25,4 +25,12 @@ fps_limit_present	1
 # 3D picture is cut and enlarged (the DLSS network stays 1536x864), see README.md
 option	DM_ER_TIMING	60 FPS (experimental)	The game runs with the 60 FPS frame time instead of 30 (and of its 40 FPS mode). Menus reach 60; in play the Odin 3 gives about 50 FPS	restart	value=60
 option	DM_ER_TIMING	60 FPS capped at 40	The 60 FPS mode held at a steady 40 FPS (the game's own 40 FPS frame time): smoother than 30, steadier than the uncapped 45-55, less heat. Turns the 60 FPS option off	restart	value=40
+# 3D resolution (loader.c elden_resolution, DM_ER_SCENE): the scale of the 1920x1080 render targets, before the DLSS stand-in (GSR2) brings it to 1536x864.
+# All off: 50 % (960x540). One key: turning one on turns the others off. Sizes as the game rounds them (to 4 pixels)
+option	DM_ER_SCENE	3D resolution 62.5 % (1200×676)	The 3D picture at 62.5 % of 1080p instead of 50 % (960×540): sharper, more GPU work	restart	value=62.5
+option	DM_ER_SCENE	3D resolution 75 % (1440×812)	The 3D picture at 75 % of 1080p, close to what Android's dynamic scale gives (about 1408×800 at Stormveil): sharper, clearly more GPU work	restart	value=75
+option	DM_ER_SCENE	3D resolution 87.5 % (1680×944)	The 3D picture at 87.5 % of 1080p: much more GPU work, best with the 30 FPS mode	restart	value=87.5
+option	DM_ER_SCENE	3D resolution 100 % (1920×1080)	The 3D picture at full 1080p: the heaviest, for tests and screenshots	restart	value=100
+# ZeroFG (elden-native 0.23): frame generation without Lossless.dll (linux/appimage/AppRun)
+option	DM_ZEROFG	ZeroFG frame generation (2×)	One made-up frame between two of the game's, drawn in Vulkan with ZeroFG's own shaders: no Lossless.dll needed. Best with a steady 30 or 40 FPS. Costs GPU time and adds some latency	restart
 option	NX_NANSCAN_PLAY	Black surface diagnosis	Checks one frame in 60 for broken (NaN) pixels and writes the shaders that make them to the log: turn it on if armour or other surfaces turn black, then send the log. About 2-3 FPS less	restart

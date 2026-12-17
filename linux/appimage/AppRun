@@ -428,6 +428,9 @@ if [ "${NX_FRAMEGEN:-0}" = 1 ]; then
   if [ -n "$dll" ] && [ -f "$dll" ]; then setdef DM_LSFG 1; setdef DM_LSFG_DLL "$dll"; setdef DM_LSFG_MULT "${NX_FRAMEGEN_MULT:-2}"; setdef DM_LSFG_FLOW "${NX_FRAMEGEN_FLOW:-75}"
   else note "frame generation asked for, but no Lossless.dll found (NX_FRAMEGEN_DLL)"; fi
 fi
+# ZeroFG (elden-native 0.23, dm/third_party/zerofg): frame generation in Vulkan with its own shaders, no Lossless.dll. DM_ZEROFG=1 (a game option) turns frame
+# generation on with it at a fixed multiplier (2x unless NX_FRAMEGEN_MULT says otherwise); ZeroPacer (DM_ZEROPACER, default 1) needs the driver's display timing
+if [ "${DM_ZEROFG:-0}" = 1 ]; then setdef DM_LSFG 1; setdef DM_LSFG_MULT "${NX_FRAMEGEN_MULT:-2}"; note "frame generation: ZeroFG x${DM_LSFG_MULT}"; fi
 # Game settings › Fast FP16 shader math (GameActivity.java): the drivers' half-precision switch
 # Turnip's LRZ fast clear on the Adreno 830 (Mesa 26.3.1, 2026-12-12): Ocarina of Time's Castle Town floor drew a stepped chessboard of light and shadow (the
 # sun's 4096x4096 static shadow map, drawn once per area, came out with whole LRZ blocks missing). TU_DEBUG=nolrzfc (or nolrz) draws it right at the same frame rate.

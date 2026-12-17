@@ -8,6 +8,19 @@ enum { VKA_TESS_NV2 = 0x40, VKA_TESS_POINT = 0x20, VKA_TESS_CW = 0x08 };
 enum { VKA_TESS_PRIMITIVE = 0x03, VKA_TESS_SPACING = 0x14 };
 enum { VKA_TESS_QUADS = 1 };
 
+// Elden Ring 1.0.1: the soft particle hulls write four outer and two inner
+// levels. The cached evaluation modules declare triangles, cutting off the
+// other half of the sprite as it rotates. Match both stages of each pair.
+static inline int vka_er_soft_quad(uint64_t hull, uint64_t domain) {
+    switch (domain) {
+    case UINT64_C(0x477f1f80d4fe1459): return hull == UINT64_C(0xacae3f667193f6d1); // SoftMultiTexture_quad
+    case UINT64_C(0xd82a5fa29c084adf): return hull == UINT64_C(0x6f3aed12098ea642); // SoftMultiTexture_octed
+    case UINT64_C(0x56e1e96dc0258dcc): return hull == UINT64_C(0x1f0c4102bf1a10d7); // SoftBumpTexture_octed
+    case UINT64_C(0x2a7143cff2fea0f9): return hull == UINT64_C(0xe134e935876e0171); // SoftTexture_quincunx
+    default: return 0;
+    }
+}
+
 // The low byte has the stage's values; the high byte marks the fields it declares.
 static inline uint16_t vka_tess_decl(const uint8_t *ctl) {
     if (!ctl) return 0;

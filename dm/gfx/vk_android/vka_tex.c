@@ -710,6 +710,13 @@ static vka_img *img_create_(const tex_t *t, const vka_fmt *f, uint32_t base, int
     im->fl = (vkfl){0};
     if (ubwc && f->kind <= 2) { VkFormat x[VKFL_MAX]; pthread_mutex_lock(&g_vlmu); im->fl.nx = vl_formats(f->vk, im->w, im->h, (d->flags & NVN_TEXTURE_FLAGS_IMAGE) != 0, x, VL_PER_IMAGE); pthread_mutex_unlock(&g_vlmu); for (int k = 0; k < im->fl.nx; k++) im->fl.x[k] = (uint32_t)x[k]; }   // learned view formats
     if (ubwc) im->fl.alt = (uint32_t)alt; else im->fl.any = f->kind <= 2;
+    // PR #14: Turnip on Adreno 830 needs these views before the first
+    // dynamic resize. Keep previously learned formats and avoid duplicates.
+    if (ubwc && f->vk == VK_FORMAT_R8G8B8A8_UINT && !strcmp(DM_GAME_ID, "0400F5802371E000") &&
+        VKA_ENV("DM_ER_RGBA8_FMTLIST", V.driver_id == VK_DRIVER_ID_MESA_TURNIP && V.props.deviceID == 0x44050000)) {
+        vkfl_include(&im->fl, f->vk, VK_FORMAT_R8G8B8A8_UNORM);
+        vkfl_include(&im->fl, f->vk, VK_FORMAT_R8G8B8A8_SRGB);
+    }
     uint32_t fls[2 + VKFL_MAX]; int nfl = ubwc ? vkfl_entries(&im->fl, (uint32_t)f->vk, fls) : 0;   // (own format first, no UNDEFINED entry)
     VkImageFormatListCreateInfo fli = {VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO, .viewFormatCount = (uint32_t)nfl, .pViewFormats = (const VkFormat *)fls};
     VkImageCreateFlags fl = nfl || im->fl.any ? VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT : 0;
@@ -3889,6 +3896,9 @@ static VkImageView view_of(const treg_ent *e, vka_img *im, int vt_want, int stor
         static _Atomic int n; if (!atomic_exchange(&n, 1)) VLOG("a pass samples the texture it renders (serial %llu level %u) through levels %u+%u: sampled through the levels below it", (unsigned long long)im->serial, g_fb_lv[i], l0, nl);
         nl = g_fb_lv[i] - l0; }
     int tgt = v && v->set_target ? v->target : e->t.d.target;
+    // A one-cube NVN view covers six Vulkan layers. Keep explicit face views intact.
+    if (tgt == NVN_TEXTURE_TARGET_CUBEMAP && na == 1 && im->layers - a0 >= 6 &&
+        (vt_want < 0 || vt_want == VK_IMAGE_VIEW_TYPE_CUBE || vt_want == VK_IMAGE_VIEW_TYPE_CUBE_ARRAY)) na = 6;
     VkComponentMapping m = {0};
     if (storage) nl = 1;
     else if (v && v->set_swizzle) m = (VkComponentMapping){swz1(v->swz[0]), swz1(v->swz[1]), swz1(v->swz[2]), swz1(v->swz[3])};
@@ -4697,7 +4707,9 @@ int vka_tex_id_can_cube(int id) {
         uint32_t a0 = e->has_v && e->v.set_layers ? e->v.min_layer : 0;
         uint32_t na = e->has_v && e->v.set_layers && e->v.nlayers ? e->v.nlayers : (layers > a0 ? layers - a0 : 0);
         if (im && im->d.target == NVN_TEXTURE_TARGET_3D) na = 1;
-        ok = w == h && layers >= 6 && !(layers % 6) && samples <= 1 && na >= 6;
+        int tgt = e->has_v && e->v.set_target ? e->v.target : e->t.d.target;
+        if (tgt == NVN_TEXTURE_TARGET_CUBEMAP && na == 1) na = 6;
+        ok = w == h && layers >= 6 && a0 <= layers - 6 && !(layers % 6) && samples <= 1 && na >= 6;
     }
     pthread_mutex_unlock(&g_tmu);
     return ok;

@@ -818,6 +818,7 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
     }
     if (vka_gp_active) {   // DM_VK_GPUPROF: what the pass is, for the step it ends
         char b[96]; size_t bn = (size_t)snprintf(b, sizeof b, "%ux%ux%u", w, h, layers);
+        if (R.area_cut) bn += (size_t)snprintf(b + bn, sizeof b - bn, " area:%ux%u", aw, ah);
         for (int i = 0; i < n && bn < sizeof b; i++) if (ca[i].imageView) bn += (size_t)snprintf(b + bn, sizeof b - bn, " c%d:%d%s", i, R.cf[i], ca[i].loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR ? "C" : "");
         if (dp || sp) snprintf(b + bn, bn < sizeof b ? sizeof b - bn : 0, " d:%d%s", R.df ? R.df : R.sf, (dp ? dp : sp)->loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR ? "C" : "");
         vka_gp_pass(b);
@@ -3194,6 +3195,10 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     // Elden Ring (0xm3trix/elden-native): NVN2 tessellation execution modes from the programs' control sections, and the Guidance of Grace ribbons
     if (k.patch_cp && d->bst[4] && !strcmp(DM_GAME_ID, "0400F5802371E000") && VKA_ENV("DM_ER_TESS_MODE", 1))
         k.tess_mode = (uint8_t)vka_tess_mode(vka_tess_decl(tess_ctl(d->bst[4], 4)), vka_tess_decl(tess_ctl(d->bst[3], 3)));
+    if (k.patch_cp == 1 && !k.tess_mode && sh[3] && sh[4] &&
+        vka_er_soft_quad(sh[3]->key, sh[4]->key) &&
+        !strcmp(DM_GAME_ID, "0400F5802371E000") && VKA_ENV("DM_ER_FOG_QUADS", 1))
+        k.tess_mode = VKA_TESS_NV2 | VKA_TESS_QUADS | VKA_TESS_CW;
     // Guidance of Grace: the hull writes four outer and two inner levels.
     // The cached triangle domain covers only half of each two-point ribbon
     // segment. Keep equal spacing and clockwise order, and respect explicit modes.

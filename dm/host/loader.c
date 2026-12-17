@@ -738,8 +738,8 @@ static int render_cfg_row(const char *build) {
     return 0;
 }
 // Tarnished Edition 1.0.1 uses a table indexed by flip mode minus four.
-// Mode 13 uses a 25 ms step. Borrow mode 5's step without changing modes
-// used for movies, forced 30 fps sections or the presentation interval.
+// PR #14 identified mode 4 as a second limiter. Use mode 5's step for
+// both entries only on explicit opt-in. Host pacing remains independent.
 static void elden_timing(module_t *m) {
     const char *rate = getenv("DM_ER_TIMING");
     if (!rate || (strcmp(rate, "60") && strcmp(rate, "40only") && strcmp(rate, "40")) || strcmp(m->build_id, "ae47a0f46afa8322153bc8541855a908")) return;
@@ -762,6 +762,23 @@ static void elden_timing(module_t *m) {
     int all = strcmp(rate, "40only") != 0;
     if (all) steps[0] = steps[1];
     LOG("ER timing: 60 fps frame time for %s", all ? "modes 4 (30 fps) and 13 (40 fps)" : "mode 13 (40 fps)");
+}
+
+// PR #14's Odin 3 budget, on the private copy only. Older and newly
+// prepared packs can use the same trial without rebuilding the pack.
+static void elden_pool_trial(module_t *m) {
+    const char *trial = getenv("DM_ER_POOL_2032");
+    if (!trial || strcmp(trial, "1") || strcmp(m->build_id, "ae47a0f46afa8322153bc8541855a908")) return;
+    const size_t a = 0x2a69608, b = 0x2a6966c;
+    if (m->file_image_len < b + 4) return;
+    uint32_t *one = (uint32_t *)(m->base + a), *three = (uint32_t *)(m->base + b);
+    if (*one != 0x52a7000fu || *three != 0x52ae000cu) {
+        LOG("[RED] ER pools: unexpected allocation instructions, keeping original split");
+        return;
+    }
+    *one = 0x52a5200fu;
+    *three = 0x52afe00cu;
+    LOG("ER pools: 656 + 2032 MiB");
 }
 
 // Tarnished Edition 1.0.1. Apply to the private launch image only. The prepared
@@ -808,6 +825,7 @@ static void window_apply(module_t *m) {
     if (strcmp(m->name, "main") || m->nro || render_cfg_row(m->build_id)) return;
     elden_resolution(m);
     elden_timing(m);
+    elden_pool_trial(m);
     const char *e = getenv("DM_WINDOW_SIZE");
     static const struct { const char *build; uint64_t wfn, hfn; unsigned w, h; } rows[] = DM_GAME_WINDOW_FN;
     int r = -1, own = !e || !*e || !strcmp(e, "original");

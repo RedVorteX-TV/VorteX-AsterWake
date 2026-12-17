@@ -15,6 +15,18 @@ int main(void) {
     // DM_VK_UBWC=0: any format, no list
     vkfl any = {.any = 1};
     CHECK(vkfl_has(&any, RGBA8, R32_UINT) && vkfl_entries(&any, RGBA8, e) == 0, "any: every format, no entries");
+    enum { RGBA8_UINT = 41 };
+    vkfl fresh = {0}, learned = {.nx = 1, .x = {RGBA8}}, full = {.nx = VKFL_MAX, .x = {R32_UINT, R32_SFLOAT, B10G11R11, E5B9G9R9}};
+    vkfl *cases[] = {&fresh, &learned, &full, &any};
+    for (int i = 0; i < 4; ++i) {
+        vkfl_include(cases[i], RGBA8_UINT, RGBA8);
+        vkfl_include(cases[i], RGBA8_UINT, RGBA8_SRGB);
+        vkfl_include(cases[i], RGBA8_UINT, RGBA8_SRGB);
+    }
+    CHECK(vkfl_entries(&fresh, RGBA8_UINT, e) == 3 && e[1] == RGBA8 && e[2] == RGBA8_SRGB, "reserve both views once");
+    CHECK(vkfl_entries(&learned, RGBA8_UINT, e) == 3 && learned.alt == RGBA8_SRGB, "reuse learned UNORM");
+    CHECK(full.nx == VKFL_MAX && full.alt == RGBA8 && full.x[3] == E5B9G9R9, "preserve full learned list");
+    CHECK(!any.alt && !any.nx, "unrestricted views need no additions");
     // an RGBA8 target made as a render target: its sRGB twin and the pair learned for its size
     vkfl rt = {.alt = RGBA8_SRGB, .x = {B10G11R11}, .nx = 1};
     int n = vkfl_entries(&rt, RGBA8, e);

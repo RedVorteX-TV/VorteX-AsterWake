@@ -388,6 +388,9 @@ setdef DM_VK_PRUNE_MS 3   # texture cache evictions spread over frames: all at o
 # Steam's "Exit game" ends the host before its save is done (no "graceful exit done" in any Linux log), so what a run compiled was lost and made again in the
 # next start's hold (Mario Kart World 2026-12-12: 34 MB kept of a 13-minute first run). A save copies only when the cache grew. =0 in a settings file: only at exit
 setdef DM_VK_PCACHE_SAVE_BIG_S 60
+# NX_NANSCAN_PLAY=1 (a game's Options, off by default): the NaN scan of one frame in 60 while playing (DM_VK_NANSCAN, about 2-3 fps less), so a surface that
+# turns black (Elden Ring's armour after a hit) names its pass and shaders in the log; up to 1000 result lines
+if [ "${NX_NANSCAN_PLAY:-0}" = 1 ]; then setdef DM_VK_NANSCAN 1; setdef DM_VK_NANSCAN_EVERY 60; setdef DM_VK_NANSCAN_LINES 1000; note "NaN scan on (one frame in $DM_VK_NANSCAN_EVERY)"; fi
 setdef DM_OPMODE handheld; setdef DM_GRAPHICS_SCALE 2; setdef DM_MEM_FILEBACK 1; setdef DM_MEM_FILEBACK_KINDS shader,texture
 # The game's language (settings.env DM_LANG, the launcher's Settings › Game language): by default the system's (LC_ALL, LC_MESSAGES, LANG: es_ES.UTF-8 is es), as the
 # Android launcher takes the phone's; the host maps the tag to the console's code (hle_oe.c dm_lang_code) and keeps to the languages the game ships. C / POSIX: en-US

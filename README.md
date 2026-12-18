@@ -6,7 +6,7 @@
 Linux ARM as one AppImage.<br>
 A fork of <a href="https://github.com/Link-248/asterwake">Link-248/asterwake</a> by RedVorteX-TV.</p>
 
-<p align="center"><b><a href="https://github.com/RedVorteX-TV/vortex-asterwake/releases/tag/Asterwake-armada-1.0.0">Download VorteX Asterwake 1.0.0 (AppImage)</a></b> ·
+<p align="center"><b><a href="https://github.com/RedVorteX-TV/vortex-asterwake/releases/tag/Asterwake-armada-1.0.13">Download VorteX Asterwake 1.0.13 (AppImage)</a></b> ·
 <a href="#install">Install</a> · <a href="#what-this-fork-adds">What this fork adds</a> · <a href="linux/ODIN.md">Build on the Odin</a> ·
 <a href="https://github.com/RedVorteX-TV/vortex-asterwake/releases">All releases</a> · <a href="README.es.md">Español</a></p>
 
@@ -31,7 +31,7 @@ upstream: every upstream release is merged in (currently **upstream 1.1.0**).
 **You need** an AYN Odin 3 with ArmadaOS (other Snapdragon handhelds on a desktop Linux with Turnip may work, untested)
 and your own dump of the game as a `.nup` file.
 
-1. Download `Asterwake-aarch64.AppImage` from the [release](https://github.com/RedVorteX-TV/vortex-asterwake/releases/tag/Asterwake-armada-1.0.0),
+1. Download `Asterwake-aarch64.AppImage` from the [release](https://github.com/RedVorteX-TV/vortex-asterwake/releases/tag/Asterwake-armada-1.0.13),
    put it in `~/Games/` and make it executable (`chmod +x ~/Games/Asterwake-aarch64.AppImage`).
 2. Open it from Desktop Mode. The first time, press **Fix the white screen** (it asks for your password once; see
    [below](#what-this-fork-adds)).
@@ -60,6 +60,24 @@ If the shader format changed it tells you to Prepare each game again.
   next heavy frame came late. Everything goes back when the game ends.
 - A game file whose name has no title ID is recognised from its NUP header.
 - Steam Input's virtual pad is seen outside Steam too.
+- Prepare no longer stops silently: every step goes to `launcher.log`, a step silent for 60 s asks whether to wait, and the
+  launcher tells you when this fork has a newer release.
+
+**Elden Ring Tarnished Edition (experimental, new in 1.0.13)**
+
+- The profile and renderer fixes of [0xm3trix/elden-native](https://github.com/0xm3trix/elden-native) (up to 0.23), on
+  ArmadaOS: Kraken shader archives for Prepare, Turnip fixes, the on-screen keyboard for the character name.
+- **Whole, centred 3D picture**: the DLSS stand-in reads the area the game really renders (upstream's dynamic scale came out
+  cut and enlarged here). **3D resolution** 50 % (960×540, default), 62.5, 75, 87.5 or 100 % of 1080p in Game settings.
+- **Frame rate**: 30 FPS, *60 FPS capped at 40* (a steady 40) or the experimental 60.
+- **[Vela](https://github.com/zrprod9-cmyk/vela) on the NPU** (needs the Vela Decky plugin with its NPU package):
+  - *Upscaler: FSR 4 (Vela, NPU)*: AMD's FSR 4.1.1 network instead of GSR2, run on the Hexagon NPU (about 4 ms, no
+    fallbacks in our runs), clearly sharper grass and leaves at the same frame rate. *FSR 4 at 900p* is a bit faster;
+    *FSR 4 Fast* runs on the GPU for now.
+  - *Vela FrameGen (NPU) with the game's motion vectors*: Vela's frame generation fed with Elden Ring's own motion vectors
+    and depth (taken from its DLSS call) instead of estimated optical flow: about 70-80 FPS shown from a 40 FPS game.
+  - Without Vela: *ZeroFG frame generation (2×)*, on the GPU, no Lossless.dll needed.
+- Only update 1.0.1 of the game is supported. Details and measurements: [notes](dm/games/0400F5802371E000/README.md).
 
 **Fixes**
 
@@ -88,12 +106,13 @@ If the shader format changed it tells you to Prepare each game again.
 
 ## Games
 
-The AppImage builds every game upstream supports (13 Switch 2 profiles). The other 12 carry the host options measured
+The AppImage builds every game upstream supports (13 Switch 2 profiles) plus Elden Ring Tarnished Edition. The untested ones carry the host options measured
 with Ocarina of Time on the Odin 3.
 
 | Game | On the Odin 3 |
 |---|---|
 | The Legend of Zelda: Ocarina of Time (`0400486024DEC000`) | Tested: 43-45 fps standing in Kokiri Forest and about 58 in Castle Town with a 60 fps cap; 28-29 fps average on a 50 s walk at the 30 fps cap ([notes](dm/games/0400486024DEC000/README.md)) |
+| ELDEN RING Tarnished Edition (`0400F5802371E000`) | Experimental, tested: steady 40 FPS (40 cap), FSR 4 on the NPU 37.6-40 FPS, about 70 shown with Vela FrameGen ([notes](dm/games/0400F5802371E000/README.md)) |
 | Mario Kart World (`0400C3F00006E000`) | Tuned for the Odin 3 (background pipelines, cache saves) |
 | Donkey Kong Bananza, Fire Emblem Fortune's Weave, Pokémon Pokopia, Star Fox, Mario Tennis Fever, Fast Fusion, Hyrule Warriors: Age of Imprisonment, Kirby Air Riders, Super Mario Bros. Wonder (Switch 2 Edition), Splatoon Raiders and the rest of the [games table](dm/games/README.md#games) | Built, not tested on the Odin 3 yet |
 
@@ -120,6 +139,10 @@ details in [ODIN.md](linux/ODIN.md#measured-ocarina-of-time-2026-12-10).
 
 ## Releases
 
+- **[1.0.13](https://github.com/RedVorteX-TV/vortex-asterwake/releases/tag/Asterwake-armada-1.0.13)** (2026-12-18): **Elden Ring Tarnished Edition** (experimental): elden-native 0.23,
+  3D resolution options, 40 FPS mode, Vela's FSR 4 on the NPU, Vela FrameGen with the game's motion vectors and ZeroFG.
+  Versions 1.0.2 to 1.0.12 were test builds on the way and were not published.
+- **[1.0.1](https://github.com/RedVorteX-TV/vortex-asterwake/releases/tag/Asterwake-armada-1.0.1)** (2026-12-13): Prepare no longer fails silently; update check against this fork's releases.
 - **[1.0.0](https://github.com/RedVorteX-TV/vortex-asterwake/releases/tag/Asterwake-armada-1.0.0)** (2026-12-12): the first
   release, on upstream 1.1.0. The AppImage built on the Odin 3 with every supported game, the controller launcher and
   Steam shortcut, the white-screen fix, Odin 3 settings for every game, GPU at full speed, game language, H.264/AAC, and

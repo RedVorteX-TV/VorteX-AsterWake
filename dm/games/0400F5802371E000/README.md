@@ -3,7 +3,7 @@
 Experimental. The profile (game.tsv, patches.py, shader tables) and the renderer fixes come from
 [0xm3trix/elden-native](https://github.com/0xm3trix/elden-native) v0.14, updated to v0.23 (MIT, based on Banana Native v0.3.54), merged into
 VorteX Asterwake for ArmadaOS on the AYN Odin 3. Only update 1.0.1 (main `ae47a0f4…`) is supported, as a `.nup` of the
-player's own game (about 44 GB). Upstream tested it on Android (REDMAGIC 11S Pro, 16 GB, Adreno 840); the Odin 3 is untested.
+player's own game (about 44 GB). Upstream tested it on Android (REDMAGIC 11S Pro, 16 GB, Adreno 840); on the Odin 3 it plays (release armada-1.0.13, measurements below).
 
 ## What was merged
 

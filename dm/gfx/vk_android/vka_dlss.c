@@ -247,6 +247,10 @@ int vka_dlss_run(VkCommandBuffer cb, const p_dlss *o, int mode, vka_img *s, uint
         VkImageView dv = di && (di->aspect & VK_IMAGE_ASPECT_DEPTH_BIT) && vka_img_lv(di, &dlv) ? src_view(di, dlv, VK_IMAGE_ASPECT_DEPTH_BIT, 0) : VK_NULL_HANDLE;
         int mok = mi && (mi->aspect & VK_IMAGE_ASPECT_COLOR_BIT) && vka_img_lv(mi, &mlv) && mi->f.vk == VK_FORMAT_R16G16_SFLOAT && (mi->usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
         int fw = ow <= 1920 && oh <= 1080 ? 1920 : ow, fh = ow <= 1920 && oh <= 1080 ? 1080 : oh;
+        // DM_VK_VELA_OUT=900|720 (FSR 4.1.1 only): the network draws 1600x900 / 1280x720 instead of 1920x1080 when the output fits (Vela's NPU has graphs for
+        // both with the 1080p capacity the context keeps); cheaper on the GPU's pre/post passes, then the same scaling copy to the output
+        int vo_h = mode == 5 ? VKA_ENV("DM_VK_VELA_OUT", 1080) : 1080;
+        if ((vo_h == 900 || vo_h == 720) && fw == 1920 && fh == 1080) { int w = vo_h == 900 ? 1600 : 1280; if (ow <= w && oh <= vo_h) { fw = w; fh = vo_h; } }
         if (!V.fsr4) { VRED_ONCE("Vela FSR 4: the device was made without its extensions (AppRun sets DM_VK_FSR4_DEV=1 with the option): GSR2 instead"); mode = 3; }
         else if (!dv || !mok) { VRED_ONCE("Vela FSR 4: no sampled depth (%s) or RG16F motion copyable (%s): GSR2 instead", dv ? "ok" : "none", mok ? "ok" : "none"); mode = 3; }
         else if (iw < 64 || ih < 64 || iw > fw || ih > fh) { VRED_ONCE("Vela FSR 4: input %dx%d outside 64..%dx%d: GSR2 instead", iw, ih, fw, fh); mode = 3; }

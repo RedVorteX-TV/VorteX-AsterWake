@@ -18,12 +18,14 @@
 #include "vka.h"
 #include "vka_dlss_fsr.h"
 #include "gsr2/vka_gsr2_spv.h"
+#include "vka_vela_in_spv.h"
+#include <time.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
-enum { P_PREP, P_EASU, P_RCAS, P_GCONV, P_GACT, P_GUP, P_COPY, NPIPE };
-typedef struct { VkImage img; VkDeviceMemory mem; VkImageView view; uint32_t w, h; } wimg;
+enum { P_PREP, P_EASU, P_RCAS, P_GCONV, P_GACT, P_GUP, P_COPY, P_VIN, NPIPE };
+typedef struct { VkImage img; VkDeviceMemory mem; VkImageView view; uint32_t w, h; VkFormat f; } wimg;
 // GSR2's tunes: motion -> current weight, motion -> box shrink, history weight scale, 3-pass box tolerance, the motion ramp (lo, hi; hi <= lo = off), history
 // weight scale on the ramp (-1 = hscale), anti-flicker fade and box shrink on the ramp, Catmull-Rom history (1 everywhere, 2 along the ramp), the cap of the
 // still-pixel box size (upstream 20), velocity rejection (strength, threshold and slope in pixels of a 640x360 grid), the motion of the output pixel's render
@@ -44,6 +46,8 @@ static float ovr(float v, float o) { return isnan(o) ? v : o; }
 static struct {
     int state; VkDescriptorSetLayout dsl; VkPipelineLayout lay; VkPipeline p[NPIPE]; VkSampler ns, ls; int blit_ok; VkFormat blit_fmt;
     wimg t, e, r, ycc, mda[2], mdc, luma[2], h[2];   // FSR 1: t (render size); both: e (scene colour), r (RCAS); GSR2: ycc, mda, mdc, luma (render size), h (history)
+    wimg vc, vd, vm, vo, vx;   // Vela FSR 4: colour RGBA16F, depth R32F, motion RG16F (render size), output RGBA16F (1920x1080), exposure R32F 1x1 (1.0)
+    double vt;
     int m, hc, lmode; uint64_t n; float lsig[20];
 } D;
 
@@ -63,8 +67,8 @@ static int dl_ready(void) {
     if (!r) r = vk.vkCreateSampler(V.dev, &si, NULL, &D.ns);
     si.magFilter = si.minFilter = VK_FILTER_LINEAR;
     if (!r) r = vk.vkCreateSampler(V.dev, &si, NULL, &D.ls);
-    const uint32_t *code[NPIPE] = {vka_dlss_prep, vka_dlss_easu, vka_dlss_rcas, vka_gsr2_convert, vka_gsr2_activate, vka_gsr2_upscale, vka_dlss_copy};
-    size_t size[NPIPE] = {sizeof vka_dlss_prep, sizeof vka_dlss_easu, sizeof vka_dlss_rcas, sizeof vka_gsr2_convert, sizeof vka_gsr2_activate, sizeof vka_gsr2_upscale, sizeof vka_dlss_copy};
+    const uint32_t *code[NPIPE] = {vka_dlss_prep, vka_dlss_easu, vka_dlss_rcas, vka_gsr2_convert, vka_gsr2_activate, vka_gsr2_upscale, vka_dlss_copy, vka_vela_in};
+    size_t size[NPIPE] = {sizeof vka_dlss_prep, sizeof vka_dlss_easu, sizeof vka_dlss_rcas, sizeof vka_gsr2_convert, sizeof vka_gsr2_activate, sizeof vka_gsr2_upscale, sizeof vka_dlss_copy, sizeof vka_vela_in};
     for (int k = 0; k < NPIPE && !r; k++) {
         VkShaderModuleCreateInfo mi = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = size[k], .pCode = code[k]}; VkShaderModule m = VK_NULL_HANDLE;
         r = vk.vkCreateShaderModule(V.dev, &mi, NULL, &m);
@@ -81,11 +85,11 @@ static int dl_ready(void) {
 static void wimg_free(void *p) { wimg *w = p; vk.vkDestroyImageView(V.dev, w->view, NULL); vk.vkDestroyImage(V.dev, w->img, NULL); vk.vkFreeMemory(V.dev, w->mem, NULL); free(p); }
 // An RGBA16F work image of w x h (storage, sampled, blit source, clear target) in GENERAL; a new one is cleared to zeros (a history's first read has weight 0, and 0 * NaN
 // is NaN). Returns 2 when it was made now (the history starts again), 1 when it was there, 0 on failure. The old one goes once the GPU is past it
-static int wimg_get(VkCommandBuffer cb, wimg *w, uint32_t width, uint32_t height) {
-    if (w->img && w->w == width && w->h == height) return 1;
+static int wimg_getf(VkCommandBuffer cb, wimg *w, uint32_t width, uint32_t height, VkFormat fmt) {
+    if (w->img && w->w == width && w->h == height && w->f == fmt) return 1;
     if (w->img) { wimg *o = malloc(sizeof *o); if (o) { *o = *w; vka_after(vka_fence_last(), wimg_free, o); } }
     memset(w, 0, sizeof *w);
-    VkImageCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = VK_FORMAT_R16G16B16A16_SFLOAT, .extent = {width, height, 1}, .mipLevels = 1, .arrayLayers = 1,
+    VkImageCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = fmt, .extent = {width, height, 1}, .mipLevels = 1, .arrayLayers = 1,
         .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL, .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT};
     VkResult r = vk.vkCreateImage(V.dev, &ci, NULL, &w->img);
     VkMemoryRequirements mr = {0}; if (!r) vk.vkGetImageMemoryRequirements(V.dev, w->img, &mr);
@@ -93,7 +97,7 @@ static int wimg_get(VkCommandBuffer cb, wimg *w, uint32_t width, uint32_t height
     if (!r && ai.memoryTypeIndex == UINT32_MAX) r = VK_ERROR_OUT_OF_DEVICE_MEMORY;
     if (!r) r = vk.vkAllocateMemory(V.dev, &ai, NULL, &w->mem);
     if (!r) r = vk.vkBindImageMemory(V.dev, w->img, w->mem, 0);
-    VkImageViewCreateInfo vi = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = w->img, .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = VK_FORMAT_R16G16B16A16_SFLOAT, .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+    VkImageViewCreateInfo vi = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = w->img, .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = fmt, .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
     if (!r) r = vk.vkCreateImageView(V.dev, &vi, NULL, &w->view);
     if (r) {
         VRED_ONCE("DLSS stand-in: work image %ux%u: %d", width, height, r);
@@ -105,8 +109,9 @@ static int wimg_get(VkCommandBuffer cb, wimg *w, uint32_t width, uint32_t height
     vka_img_barrier(cb, w->img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
     VkClearColorValue z = {{0, 0, 0, 0}}; VkImageSubresourceRange rg = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     vk.vkCmdClearColorImage(cb, w->img, VK_IMAGE_LAYOUT_GENERAL, &z, 1, &rg);
-    w->w = width; w->h = height; return 2;
+    w->w = width; w->h = height; w->f = fmt; return 2;
 }
+static int wimg_get(VkCommandBuffer cb, wimg *w, uint32_t width, uint32_t height) { return wimg_getf(cb, w, width, height, VK_FORMAT_R16G16B16A16_SFLOAT); }
 // One compute pass: inputs in[0..3] (sampled, GENERAL; missing ones repeat in[0]) with samplers sm, outputs out[0..1] (storage; a missing second repeats the first)
 static void dpass(VkCommandBuffer cb, int pipe, const VkImageView in[4], const VkSampler sm[4], VkImageView o0, VkImageView o1, const void *pc, uint32_t w, uint32_t h) {
     VkDescriptorImageInfo ii[6]; VkWriteDescriptorSet wr[6];
@@ -179,6 +184,18 @@ typedef struct {
 _Static_assert(sizeof(vela_fg_mark) == 256 && offsetof(vela_fg_mark, mv_img) == 24 && offsetof(vela_fg_mark, mv_fmt) == 56 && offsetof(vela_fg_mark, mv_scale) == 104,
                "Vela's VelaFgMetaCmd layout (ABI 1)");
 static struct { int state; VkBuffer buf; VkDeviceMemory mem; uint32_t seq; } VF;
+#ifdef NX_FSR4
+// linux/host/vka_vela_fsr4.cpp (Vela's FSR 4 provider through libawvela.so)
+typedef struct {
+    VkInstance inst; VkPhysicalDevice pd; VkDevice dev; uint32_t api; PFN_vkGetDeviceProcAddr gdpa;
+    VkImage color, depth, motion, output, exposure;
+    uint32_t rw, rh, ow, oh;
+    float jitter[2], mv_scale[2], sharpness, frame_ms;
+    int reset, lite, npu, hdr;
+} vka_vela_frame;
+int vka_vela_fsr4_record(VkCommandBuffer cb, const vka_vela_frame *f);
+const char *vka_vela_fsr4_error(void);
+#endif
 static void vela_fg_mark_emit(VkCommandBuffer cb, const p_dlss *o, vka_img *di, uint32_t dlv, vka_img *mi, uint32_t mlv, int iw, int ih, float mvx, float mvy, float jx, float jy) {
     if (!VKA_ENV("DM_VK_VELAFG", 0) || VF.state < 0 || !di || !mi) return;
     if (dlv || mlv || iw < 320 || ih < 180) { VRED_ONCE("Vela FrameGen: depth / motion at level %u / %u, input %dx%d: no motion mark (level 0, at least 320x180)", dlv, mlv, iw, ih); return; }
@@ -209,7 +226,7 @@ static void vela_fg_mark_emit(VkCommandBuffer cb, const p_dlss *o, vka_img *di, 
 }
 
 int vka_dlss_run(VkCommandBuffer cb, const p_dlss *o, int mode, vka_img *s, uint32_t sl, VkFormat sfmt, int sx, int sy, int iw, int ih, vka_img *d, uint32_t dl, int enc, int dx, int dy, int ow, int oh) {
-    if (mode < 2 || mode > 3 || !dl_ready()) return 0;
+    if (mode < 2 || mode == 4 || mode > 6 || !dl_ready()) return 0;
     if (d->f.kind) { VRED_ONCE("DLSS stand-in: an integer or depth output (VkFormat %d): the bilinear path instead", d->f.vk); return 0; }
     if (!blit_dst_ok(d)) return 0;
     VkImageView cv = src_view(s, sl, VK_IMAGE_ASPECT_COLOR_BIT, sfmt);
@@ -218,6 +235,58 @@ int vka_dlss_run(VkCommandBuffer cb, const p_dlss *o, int mode, vka_img *s, uint
     float jsx = VKA_ENVF("DM_VK_DLSS_JX", 1), jsy = VKA_ENVF("DM_VK_DLSS_JY", 1);
     float jx = o->jitter[0] * jsx, jy = o->jitter[1] * jsy;
     const char *how = "";
+    if (mode >= 5) {
+#ifdef NX_FSR4
+        // Vela's FSR 4 (5 = FSR 4.1.1, 6 = FSR 4.1.2 Lite "FSR 4 Fast"; dm/games/0400F5802371E000/VELA.md phase 2), its network on the NPU with VELA_NPU=1 (AppRun). The
+        // provider takes exact render-size inputs at their origin: the colour rectangle and the depth go through vela_in.comp, the motion through a copy. It draws
+        // 1920x1080 (the size Vela's NPU graphs and FSR 4.1.2 Lite know; ow x oh when larger), then the scaling copy brings it to the output with the input's alpha.
+        // Anything missing or failing: GSR2 (mode 3) for this evaluation
+        const tex_t *dt = o->tex[DLSS_DEPTH], *mt = o->tex[DLSS_MOTION];
+        vka_img *di = dt ? vka_tex_get(dt, cb) : NULL, *mi = mt ? vka_tex_get(mt, cb) : NULL;
+        uint32_t dlv = 0, mlv = 0;
+        VkImageView dv = di && (di->aspect & VK_IMAGE_ASPECT_DEPTH_BIT) && vka_img_lv(di, &dlv) ? src_view(di, dlv, VK_IMAGE_ASPECT_DEPTH_BIT, 0) : VK_NULL_HANDLE;
+        int mok = mi && (mi->aspect & VK_IMAGE_ASPECT_COLOR_BIT) && vka_img_lv(mi, &mlv) && mi->f.vk == VK_FORMAT_R16G16_SFLOAT && (mi->usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+        int fw = ow <= 1920 && oh <= 1080 ? 1920 : ow, fh = ow <= 1920 && oh <= 1080 ? 1080 : oh;
+        if (!V.fsr4) { VRED_ONCE("Vela FSR 4: the device was made without its extensions (AppRun sets DM_VK_FSR4_DEV=1 with the option): GSR2 instead"); mode = 3; }
+        else if (!dv || !mok) { VRED_ONCE("Vela FSR 4: no sampled depth (%s) or RG16F motion copyable (%s): GSR2 instead", dv ? "ok" : "none", mok ? "ok" : "none"); mode = 3; }
+        else if (iw < 64 || ih < 64 || iw > fw || ih > fh) { VRED_ONCE("Vela FSR 4: input %dx%d outside 64..%dx%d: GSR2 instead", iw, ih, fw, fh); mode = 3; }
+        else {
+            int g, f = 0;
+            if (!wimg_getf(cb, &D.vc, iw, ih, VK_FORMAT_R16G16B16A16_SFLOAT) || !wimg_getf(cb, &D.vd, iw, ih, VK_FORMAT_R32_SFLOAT) ||
+                !wimg_getf(cb, &D.vm, iw, ih, VK_FORMAT_R16G16_SFLOAT) || !(g = wimg_getf(cb, &D.vo, fw, fh, VK_FORMAT_R16G16B16A16_SFLOAT))) return 0;
+            f |= g == 2;
+            if (!(g = wimg_getf(cb, &D.vx, 1, 1, VK_FORMAT_R32_SFLOAT))) return 0;
+            if (g == 2) { VkClearColorValue one = {{1, 1, 1, 1}}; VkImageSubresourceRange rg = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}; vk.vkCmdClearColorImage(cb, D.vx.img, VK_IMAGE_LAYOUT_GENERAL, &one, 1, &rg); }
+            vka_barrier(cb);
+            float sg0 = VKA_ENVF("DM_VK_GSR2_MV", 1), mvx = (o->mv[0] ? o->mv[0] : 1.0f) * sg0, mvy = (o->mv[1] ? o->mv[1] : 1.0f) * sg0;
+            // (no VELAFGM1 mark of ours here: with VELA_NPUFG=1 Vela's provider writes its own, with the one-frame delay of its NPU path)
+            struct { int32_t size[2], cbase[2], pad[28]; } pv = {{iw, ih}, {sx, sy}, {0}};
+            { VkImageView in[4] = {cv, dv}; VkSampler sm[4] = {D.ns, D.ns}; dpass(cb, P_VIN, in, sm, D.vc.view, D.vd.view, &pv, iw, ih); }
+            VkImageCopy mc = {{VK_IMAGE_ASPECT_COLOR_BIT, mlv, 0, 1}, {0, 0, 0}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {(uint32_t)iw, (uint32_t)ih, 1}};
+            vk.vkCmdCopyImage(cb, mi->img, VK_IMAGE_LAYOUT_GENERAL, D.vm.img, VK_IMAGE_LAYOUT_GENERAL, 1, &mc);
+            vka_barrier(cb);
+            struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); double now = ts.tv_sec * 1e3 + ts.tv_nsec / 1e6, dt_ms = D.vt > 0 && now - D.vt < 200 ? now - D.vt : 25; D.vt = now;
+            vka_vela_frame vf = {V.inst, V.pd, V.dev, VK_API_VERSION_1_3, vk.vkGetDeviceProcAddr, D.vc.img, D.vd.img, D.vm.img, D.vo.img, D.vx.img, (uint32_t)iw, (uint32_t)ih,
+                                 (uint32_t)fw, (uint32_t)fh, {jx, jy}, {mvx, mvy}, VKA_ENVF("DM_VK_VELA_SHARP", 0) / 100.0f, (float)dt_ms,
+                                 o->reset || f || D.lmode != mode, mode == 6, VKA_ENV("DM_VK_VELA_NPU", 1), VKA_ENV("DM_VK_VELA_HDR", 0)};
+            vka_enc_sync();   // the provider records into cb directly: every call the encoder thread still holds must land first
+            if (!vka_vela_fsr4_record(cb, &vf)) { VRED_ONCE("Vela FSR 4: %s: GSR2 instead", vka_vela_fsr4_error()); mode = 3; }
+            else {
+                vka_barrier(cb);
+                uint32_t tw = s->w >> sl ? s->w >> sl : 1, th = s->h >> sl ? s->h >> sl : 1;
+                if (!vka_dlss_scale_alpha(cb, D.vo.view, 0, 0, fw, fh, (uint32_t)fw, (uint32_t)fh, cv, sx + jx, sy + jy, iw, ih, tw, th, d, dl, dx, dy, ow, oh, enc)) return 0;
+                if (D.lmode != mode) VLOGQ(present, "DLSS stand-in: Vela %s, %dx%d -> %dx%d -> %dx%d (depth VkFormat %d, motion scale %.1f %.1f, NPU %d)", mode == 6 ? "FSR 4.1.2 Lite" : "FSR 4.1.1",
+                                          iw, ih, fw, fh, ow, oh, di->f.vk, mvx, mvy, vf.npu);
+                D.lmode = mode; D.n++;
+                if (D.n == 1 || (!(D.n & (D.n - 1)) && D.n <= 4096) || D.n % 18000 == 0)
+                    VLOGQ(present, "DLSS stand-in (Vela FSR 4): %dx%d → %dx%d, reset %u, jitter %.3f %.3f (%llu evaluations)", iw, ih, ow, oh, o->reset, o->jitter[0], o->jitter[1], (unsigned long long)D.n);
+                return mode;
+            }
+        }
+#else
+        VRED_ONCE("DLSS stand-in: mode %d (Vela FSR 4) is in Linux builds with Vela's provider only: GSR2 instead", mode); mode = 3;
+#endif
+    }
     if (mode == 3) {
         const tex_t *dt = o->tex[DLSS_DEPTH], *mt = o->tex[DLSS_MOTION];
         vka_img *di = dt ? vka_tex_get(dt, cb) : NULL, *mi = mt ? vka_tex_get(mt, cb) : NULL;

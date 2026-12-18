@@ -94,7 +94,7 @@
     X(DM_VK_DISPATCH_SKIP_KEY,   VKS_AT_USE, live, draw, "", 0, "=<hex key>[,…]: the dispatches of those compute shaders are recorded without their vkCmdDispatch, as...") \
     X(DM_VK_DISP_OBJ,            VKS_AT_USE, env, draw, "", 0, "=<hex key>[,…] or 1: (Android, restart) takes each dispatch of those shaders as one object's, known by the...") \
     X(DM_VK_DISP_OBJ_EVERY,      600, live, draw, "", 0, "=<frames>: with DM_VK_DISP_OBJ, the frames between its lines (default 600)") \
-    X(DM_VK_DLSS,                3, live, present, "", 0, "what draws NVN2's DLSS in place of the network (vka_dlss.c): 4 FSR 3.1 (vka_fsr3.c; FSR 1 when its inputs do...") \
+    X(DM_VK_DLSS,                3, live, present, "", 0, "what draws NVN2's DLSS in place of the network (vka_dlss.c): 5 / 6 Vela FSR 4.1.1 / 4.1.2 Lite (Linux with Vela's provider), 4 FSR 3.1 (vka_fsr3.c; FSR 1 when its inputs do...") \
     X(DM_VK_DLSS_IN_PCT,         0, live, present, "", 0, "=<1..100>: the DLSS stand-in's input rectangle is that share of the colour texture instead of the size the game declares (Elden Ring: the fixed scene scale; 0 = the game's)") \
     X(DM_VK_DLSS_JX,             1, live, present, "", 0, "the sign of the DLSS jitter's x for the stand-in upscalers (default 1; -1 for A/B)") \
     X(DM_VK_DLSS_JY,             1, live, present, "", 0, "the sign of the DLSS jitter's y for the stand-in upscalers (default 1; -1 for A/B)") \
@@ -163,6 +163,9 @@
     X(DM_VK_GSR2_KFOV,           1, live, present, "", 0, "=<k>: GSR2's depth-clip field-of-view factor") \
     X(DM_VK_GSR2_MINLERP,        0.3f, live, present, "", 0, "=<m>: GSR2's minimum lerp contribution") \
     X(DM_VK_GSR2_MV,             1, live, present, "", 0, "the sign of the game's motion vectors for GSR2 (default 1; -1 for A/B)") \
+    X(DM_VK_VELA_NPU,            1, live, present, "", 0, "Vela FSR 4 (DM_VK_DLSS 5 / 6): 1 the network on the NPU (VK_LAYER_VELA_npu), 0 on the GPU") \
+    X(DM_VK_VELA_SHARP,          0, live, present, "", 0, "Vela FSR 4: the provider's RCAS sharpening 0..100 (default 0, off)") \
+    X(DM_VK_VELA_HDR,            0, live, present, "", 0, "Vela FSR 4: 1 hands the colour as HDR (default 0: Elden Ring's DLSS colour is 10-bit UNORM)") \
     X(DM_VK_VELAFG,              0, live, present, "", 0, "=1: the DLSS stand-in hands the game's motion vectors and depth to Vela's NPU frame generation layer (VELAFGM1 marks; AppRun NX_VELA_FG=1)") \
     X(DM_VK_VELAFG_DINV,         1, live, present, "", 0, "Vela FrameGen marks: the depth is reversed (1 = near; default 1)") \
     X(DM_VK_VELAFG_JMV,          0, live, present, "", 0, "Vela FrameGen marks: the motion vectors carry the jitter (default 0)") \

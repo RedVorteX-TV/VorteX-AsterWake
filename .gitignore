@@ -34,3 +34,6 @@ STUTTER-TEST*.md
 linux/build/
 linux/sysroot/
 dm/gfx/tools/dmsh_xlate_bin/dmsh_xlate-linux
+
+# Vela FSR 4 provider and AMD weights: fetched by linux/tools/fetch-vela-provider.sh, not committed
+/dm/third_party/fsr4vk/

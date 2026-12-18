@@ -40,9 +40,12 @@ IDS="$*"; [ -n "$IDS" ] || IDS=$(sed -n 's/^nxGames=//p' "$ROOT/android/app/grad
 echo "== games: $IDS"
 VER=$(git -C "$ROOT" describe --tags --always 2>/dev/null | sed 's/^v//'); VER=${VER:-dev}
 
+# Vela's FSR 4 provider for the DLSS stand-in (Elden Ring's upscaler option): fetched once (pinned commit), not committed; the hosts see it when configured
+sh "$ROOT/linux/tools/fetch-vela-provider.sh" || echo "[RED] Vela's FSR 4 provider could not be fetched (network?): this image has no Vela FSR 4"
 for id in $IDS; do
   echo "== host $id"
   B="$ROOT/linux/build/$id"
+  [ ! -f "$B/build.ninja" ] || [ ! -f "$ROOT/dm/third_party/fsr4vk/COMMIT" ] || grep -q velafsr4 "$B/build.ninja" || cmake "$B" >/dev/null   # provider fetched after the last configure
   [ -f "$B/build.ninja" ] || CC=clang CXX=clang++ cmake -S "$ROOT/linux/host" -B "$B" -G Ninja -DCMAKE_ASM_COMPILER=clang -DGAME="$id" -DNX_SYSROOT=/usr >/dev/null
   ninja -C "$B" > "$B/ninja.log" 2>&1 || { grep -E "error|FAILED" "$B/ninja.log" | head -30; echo "[RED] the host did not build (all of it: $B/ninja.log)"; exit 1; }; tail -1 "$B/ninja.log"
 done
@@ -62,6 +65,14 @@ cp /usr/share/licenses/spirv-tools*/LICENSE "$S/LICENSE" 2>/dev/null || true
 O="$ROOT/dm/third_party/ooz"; mkdir -p "$APPDIR/usr/lib/er_dcx"
 clang++ -shared -fPIC -O2 -g0 -fno-strict-aliasing -fwrapv -fno-strict-overflow -fvisibility=hidden -w -nostdlib++ -Wl,--no-undefined -I"$O" "$O/kraken.cpp" "$O/er_dcx.cpp" -lc -lm \
   -o "$APPDIR/usr/lib/er_dcx/liber_dcx.so" || echo "[RED] liber_dcx.so did not build: Elden Ring cannot be prepared with this image"
+# Vela's FSR 4 provider (linux/tools/fetch-vela-provider.sh; GPL-3.0, AMD's weights MIT): libawvela.so in usr/lib/vela, the FSR 4.1.1 weights in usr/share/fsr4vk
+# (AppRun NX_VELA_SR). Fetched before the hosts are configured, so they build their side (linux/host/vka_vela_fsr4.cpp) too; without network the image has no FSR 4
+V="$ROOT/dm/third_party/fsr4vk"
+if [ -f "$V/COMMIT" ]; then
+  mkdir -p "$APPDIR/usr/share/fsr4vk" "$APPDIR/usr/share/licenses/vela"
+  sh "$ROOT/linux/host/vela/build-awvela.sh" "$APPDIR/usr/lib/vela/libawvela.so" || echo "[RED] libawvela.so did not build: no Vela FSR 4 in this image"
+  cp -r "$V/assets/fsr411" "$APPDIR/usr/share/fsr4vk/"; cp "$V"/licenses/* "$V/COMMIT.full" "$APPDIR/usr/share/licenses/vela/"
+fi
 cp "$HERE/AppRun" "$APPDIR/AppRun"; chmod +x "$APPDIR/AppRun"
 cp "$HERE/asterwake.desktop" "$APPDIR/"
 if command -v rsvg-convert >/dev/null; then rsvg-convert -w 256 -h 256 "$ROOT/android/images/logo.svg" -o "$APPDIR/asterwake.png"

@@ -439,6 +439,22 @@ if [ "${NX_VELA_FG:-0}" = 1 ]; then
     note "frame generation: Vela NPU x$VELA_FG_MULT with the game's motion vectors ($vl)"
   else note "Vela FrameGen asked for, but Vela's NPU frame generation layer is not installed (Decky plugin + NPU package)"; fi
 fi
+# Vela's FSR 4 as the DLSS stand-in's upscaler (VELA.md phase 2, linux/host/vka_vela_fsr4.cpp): NX_VELA_SR=fsr4 (FSR 4.1.1) or fsr4fast (FSR 4.1.2 Lite), a game
+# option. The provider is the AppImage's libawvela.so with AMD's weights in usr/share/fsr4vk; the network runs on the NPU through Vela's layer VK_LAYER_VELA_npu
+# (VELA_NPU=1, Vela's Decky plugin with the NPU package) and on the GPU without it. DM_VK_FSR4_DEV=1 enables the three device extensions it needs
+if [ "${NX_VELA_SR:-}" = fsr4 ] || [ "${NX_VELA_SR:-}" = fsr4fast ]; then
+  if [ -f "$APPDIR/usr/lib/vela/libawvela.so" ]; then
+    [ "$NX_VELA_SR" = fsr4 ] && export DM_VK_DLSS=5 || export DM_VK_DLSS=6
+    export DM_VK_FSR4_DEV=1 DM_VELA_LIB="$APPDIR/usr/lib/vela/libawvela.so" FSR4_VK_ASSET_ROOT="$APPDIR/usr/share/fsr4vk"
+    nl=; for f in "$HOME/.local/share/vulkan/implicit_layer.d/VkLayer_VELA_npu.json" /usr/share/vulkan/implicit_layer.d/VkLayer_VELA_npu.json /etc/vulkan/implicit_layer.d/VkLayer_VELA_npu.json; do
+      [ -f "$f" ] && { nl=$f; break; }; done
+    if [ -n "$nl" ] && [ "${NX_VELA_NPU:-1}" = 1 ]; then
+      export VELA_NPU=1
+      case ":${VK_ADD_IMPLICIT_LAYER_PATH:-}:" in *":${nl%/*}:"*) ;; *) export VK_ADD_IMPLICIT_LAYER_PATH="${nl%/*}${VK_ADD_IMPLICIT_LAYER_PATH:+:$VK_ADD_IMPLICIT_LAYER_PATH}" ;; esac
+      note "upscaler: Vela $NX_VELA_SR, network on the NPU ($nl)"
+    else export DM_VK_VELA_NPU=0; note "upscaler: Vela $NX_VELA_SR on the GPU (no Vela NPU layer)"; fi
+  else note "Vela FSR 4 asked for, but this AppImage has no libawvela.so: GSR2"; fi
+fi
 if [ "${NX_FRAMEGEN:-0}" = 1 ]; then
   dll=${NX_FRAMEGEN_DLL:-}
   [ -n "$dll" ] || for d in "$HOME/.local/share/Steam/steamapps/common/Lossless Scaling" "$HOME/.steam/steam/steamapps/common/Lossless Scaling"; do [ -f "$d/Lossless.dll" ] && { dll="$d/Lossless.dll"; break; }; done

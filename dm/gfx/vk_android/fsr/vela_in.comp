@@ -1,0 +1,17 @@
+#version 450
+// NVN2's DLSS stand-in, Vela's FSR 4 (vka_dlss.c modes 5 and 6): the provider takes inputs of exactly the render size, at their origin, in fixed formats (its
+// INTEGRATION-CONTRACT.md). This pass copies the render rectangle of the colour (at cbase, through the texture's view: an sRGB texture arrives decoded) into an
+// RGBA16F image and the depth (reversed, at the origin, depth aspect) into an R32F one; the motion, already RG16F, is copied with vkCmdCopyImage
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D colour;
+layout(set = 0, binding = 1) uniform sampler2D depth;
+layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D ocol;
+layout(set = 0, binding = 5, r32f) uniform writeonly image2D odep;
+layout(push_constant) uniform P { ivec2 size; ivec2 cbase; } pc;
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p, pc.size))) return;
+    vec4 c = texelFetch(colour, pc.cbase + p, 0);
+    imageStore(ocol, p, vec4(max(c.rgb, vec3(0.0)), c.a));
+    imageStore(odep, p, vec4(texelFetch(depth, p, 0).r, 0.0, 0.0, 0.0));
+}

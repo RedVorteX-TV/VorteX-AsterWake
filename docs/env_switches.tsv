@@ -567,7 +567,7 @@ DM_VK_DISPATCH_SKIP	diagnostic	`=<from>[,<to>]` (Android, live) dispatches from.
 DM_VK_DISPATCH_SKIP_KEY	diagnostic	`=<hex key>[,…]` (Android, read at each dispatch) the dispatches of those compute shaders are recorded without their `vkCmdDispatch`, as `DM_VK_DISPATCH_SKIP` does by index; with the replay's `--dump-gpu` it shows what a shader writes
 DM_VK_DISP_OBJ	diagnostic	`=<hex key>[,…]` or `1` (every compute shader) (Android, restart) takes each dispatch of those shaders as one object's, known by the guest addresses of the storage buffers it binds (and, a second reading, of its storage and uniform buffers), and logs every `DM_VK_DISP_OBJ_EVERY` frames per shader how many objects ran, appeared and stopped, their ages, and how many changed or zeroed the first 8 words of their first storage buffer (`dispatch objects of …`), with the game's nvnSyncWait answers and nvnQueueFinish calls in the same frames (`dispatch objects: SyncWait`), to tell objects the game keeps from objects it adds (dm/games/0400A3A01EE4C000/README.md)
 DM_VK_DISP_OBJ_EVERY	diagnostic	`=<frames>` (Android, live) with `DM_VK_DISP_OBJ`, the frames between its lines (default 600)
-DM_VK_DLSS	switch	(Android, live) what draws NVN2's DLSS in place of the network (`vka_dlss.c`): `4` FSR 3.1 (`vka_fsr3.c`; FSR 1 when its inputs do not fit), `3` Snapdragon GSR2 3-pass (default), `2` FSR 1 with the jitter taken out, `1` the bilinear blit, `0` off; the launcher's Upscaler row sets it for `dlss_standin` games
+DM_VK_DLSS	switch	(Android, live) what draws NVN2's DLSS in place of the network (`vka_dlss.c`): `5` / `6` Vela's FSR 4.1.1 / FSR 4.1.2 Lite (Linux builds with Vela's provider, `linux/host/vka_vela_fsr4.cpp`; AppRun `NX_VELA_SR`), `4` FSR 3.1 (`vka_fsr3.c`; FSR 1 when its inputs do not fit), `3` Snapdragon GSR2 3-pass (default), `2` FSR 1 with the jitter taken out, `1` the bilinear blit, `0` off; the launcher's Upscaler row sets it for `dlss_standin` games
 DM_VK_DLSS_IN_PCT	switch	(live) `1`..`100`: the DLSS stand-in's input rectangle is that share of the colour texture instead of the size the game declares (`0`, default: the game's); Elden Ring sets it from DM_ER_SCENE
 DM_VK_DLSS_JX	diagnostic	(Android, live) the sign of the DLSS jitter's x for the stand-in upscalers (default `1`; `-1` for A/B)
 DM_VK_DLSS_JY	diagnostic	(Android, live) the sign of the DLSS jitter's y for the stand-in upscalers (default `1`; `-1` for A/B)
@@ -640,6 +640,11 @@ DM_VK_GSR2_CLARITY	player	`=<0..4>` (Android, live, default 2) the GSR2 stand-in
 DM_VK_GSR2_HMIN	diagnostic	`=<h>` (Android, live, default 0.1) GSR2's history weight floor
 DM_VK_GSR2_KFOV	diagnostic	`=<k>` (Android, live, default 1) GSR2's depth-clip field-of-view factor
 DM_VK_GSR2_MINLERP	diagnostic	`=<m>` (Android, live, default 0.3) GSR2's minimum lerp contribution
+DM_VK_FSR4_DEV	setting	(Linux, restart) `1`: the device is made with the three extensions Vela's FSR 4 provider needs (mutable descriptor types, descriptor buffers, compute derivatives). Set by AppRun with `NX_VELA_SR`
+DM_VK_VELA_NPU	setting	(Linux, live) Vela FSR 4 (`DM_VK_DLSS` 5 / 6): `1` (default) asks for the network on the NPU (VK_LAYER_VELA_npu, `VELA_NPU=1`), `0` on the GPU; a change makes a new context
+DM_VK_VELA_SHARP	setting	(Linux, live) Vela FSR 4: the provider's RCAS sharpening, `0..100` (default `0`, off)
+DM_VK_VELA_HDR	diagnostic	(Linux, live) Vela FSR 4: `1` hands the colour as HDR (FFX_UPSCALE_ENABLE_HIGH_DYNAMIC_RANGE); default `0` (Elden Ring's DLSS colour is 10-bit UNORM)
+DM_VELA_LIB	setting	(Linux, launch) the path of libawvela.so, Vela's FSR 4 provider (AppRun: the AppImage's usr/lib/vela)
 DM_VK_VELAFG	setting	(Linux, live) `1`: the DLSS stand-in hands the game's motion vectors and depth to Vela's NPU frame generation layer (VK_LAYER_VELA_npufg, VELAFGM1 marks). Set by AppRun with `NX_VELA_FG=1`
 DM_VK_VELAFG_DINV	diagnostic	(Linux, live) Vela FrameGen marks: the depth is reversed (default `1`)
 DM_VK_VELAFG_JMV	diagnostic	(Linux, live) Vela FrameGen marks: the motion vectors carry the jitter (default `0`)

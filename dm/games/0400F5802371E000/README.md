@@ -47,6 +47,24 @@ Not merged: upstream's Android launcher (Java UI, app ID, icons), its Rust decod
   fired; with the sign flipped (`DM_VK_VELAFG_MV=-1`, negative control) it fired 6 times. Game frame rate unchanged (40 cap: 38-40), about 80 shown.
   Not yet judged by eye in Game Mode.
 
+## Vela's FSR 4 as the upscaler (Linux, 2026-12-18; VELA.md phase 2)
+
+- Game options *Upscaler: FSR 4 (Vela, NPU)* / *FSR 4 Fast (Vela)* = `NX_VELA_SR=fsr4` / `fsr4fast` (AppRun): `DM_VK_DLSS` 5 (FSR 4.1.1) / 6 (FSR 4.1.2 Lite),
+  `DM_VK_FSR4_DEV=1` (vka_dev.c enables mutable descriptor types, descriptor buffers and compute derivatives, nothing else changes), `VELA_NPU=1` with Vela's
+  `VK_LAYER_VELA_npu` folder in `VK_ADD_IMPLICIT_LAYER_PATH`, the provider `usr/lib/vela/libawvela.so` and AMD's weights `usr/share/fsr4vk`.
+- The provider: `linux/tools/fetch-vela-provider.sh` (Vela 980d1a5, 0.30.0: provider/fsr4vk + overlay, as Vela's aarch64 bench builds it; not committed,
+  the AppImage build fetches it), `linux/host/vela/build-awvela.sh` -> libawvela.so (GPL-3.0; AMD's weights MIT; licences in usr/share/licenses/vela).
+  The host side is `linux/host/vka_vela_fsr4.cpp` (dlopen, FFX API, from the Bloodborne port's integration on the same device).
+- `vka_dlss.c` modes 5/6: `vela_in.comp` copies the colour rectangle (RGBA16F) and the depth (R32F), the motion (RG16F) is copied as it is, motion scale = NVN's
+  scale x `DM_VK_GSR2_MV`, external exposure 1.0, LDR colour (the DLSS colour is A2B10G10R10 UNORM; `DM_VK_VELA_HDR`). FSR 4 draws 1920x1080 (the size of Vela's
+  NPU graphs and of FSR 4.1.2 Lite), the scaling copy brings it to the DLSS output (1536x864) with the input's alpha. Any failure: GSR2 for that evaluation.
+  The provider records into the command buffer itself, so the encoder thread is drained first (`vka_enc_sync`). With Vela FrameGen on, the provider writes the
+  VELAFGM1 marks (ours would double them: FrameGen lost the game's vectors and the game fell to 20 FPS).
+- Tested on the Odin 3 (Vela 0.28.0 installed, NPU package; scripted runs, 50 % scene, 40 FPS cap): FSR 4.1.1 on the NPU, HTP 4.1 ms, 0 fallbacks in 1200
+  frames, 37.6-40 game FPS (GSR2: 39.5-40), picture clearly sharper than GSR2 (grass, leaves), colours right. FSR 4 Fast: the installed 0.28 daemon does not
+  take the Lite network ("fallback nodaemon"), it runs on the GPU at 39.5-40 FPS. With Vela FrameGen: FSR 4 32.7-40 / FSR 4 Fast 31.9-40 game FPS, about
+  70 shown, every generated frame in play on the game's vectors, no dead-motion fallback. Not yet judged by eye in Game Mode.
+
 ## Options (Options of the game, or `~/.config/asterwake/0400F5802371E000.env`)
 
 | line | effect |

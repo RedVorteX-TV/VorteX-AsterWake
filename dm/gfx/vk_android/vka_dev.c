@@ -235,6 +235,17 @@ static int init_once(void) {
     // Texel buffer views at the Vulkan 1.3 offsets (vka_tbuf.c view_align): a game's buffer texture 32 bytes into its pool is bound, not left reading zeros (Sparking! ZERO)
     int x_tba = has_ext(de, nde, VK_EXT_TEXEL_BUFFER_ALIGNMENT_EXTENSION_NAME);
     if (x_tba) dext[ndext++] = VK_EXT_TEXEL_BUFFER_ALIGNMENT_EXTENSION_NAME;
+#ifdef NX_FSR4
+    // Vela's FSR 4 provider (linux/host/vka_vela_fsr4.cpp, DLSS stand-in modes 5 and 6) needs three extensions beyond what the replay enables (its INTEGRATION-CONTRACT.md;
+    // the core features it needs are on with every other one below). Only when AppRun asks for it (DM_VK_FSR4_DEV=1, restart), so no other game's device changes
+    const char *fsr4_env = getenv("DM_VK_FSR4_DEV");
+    int x_fsr4 = fsr4_env && !strcmp(fsr4_env, "1") && has_ext(de, nde, VK_EXT_MUTABLE_DESCRIPTOR_TYPE_EXTENSION_NAME) && has_ext(de, nde, VK_EXT_DESCRIPTOR_BUFFER_EXTENSION_NAME) &&
+                 has_ext(de, nde, VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME);
+    if (fsr4_env && !strcmp(fsr4_env, "1") && !x_fsr4) VRED("Vela FSR 4: the device lacks mutable descriptor types, descriptor buffers or compute derivatives: GSR2 instead");
+    if (x_fsr4) { dext[ndext++] = VK_EXT_MUTABLE_DESCRIPTOR_TYPE_EXTENSION_NAME; dext[ndext++] = VK_EXT_DESCRIPTOR_BUFFER_EXTENSION_NAME; dext[ndext++] = VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME; }
+#else
+    int x_fsr4 = 0;
+#endif
     free(de);
 
     // Every feature the device has, but robustness and capture-replay (they cost and nothing needs them); the shader side takes what it needs from the same device
@@ -251,6 +262,12 @@ static int init_once(void) {
     void *chain = placed ? &fmp : NULL;
 #define LINK(on, st) if (on) { (st).pNext = chain; chain = &(st); }
     struct { VkStructureType sType; void *pNext; VkBool32 queuePerfHint; } fph = {(VkStructureType)1000302001};   // VkPhysicalDeviceQueuePerfHintFeaturesQCOM (not in the NDK's headers yet)
+#ifdef NX_FSR4
+    VkPhysicalDeviceMutableDescriptorTypeFeaturesEXT fmdt = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MUTABLE_DESCRIPTOR_TYPE_FEATURES_EXT};
+    VkPhysicalDeviceDescriptorBufferFeaturesEXT fdb = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_BUFFER_FEATURES_EXT};
+    VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR fcsd = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COMPUTE_SHADER_DERIVATIVES_FEATURES_KHR};
+    LINK(x_fsr4, fmdt) LINK(x_fsr4, fdb) LINK(x_fsr4, fcsd)
+#endif
     LINK(x_vin, fvin) LINK(x_rob, frob) LINK(x_i8, fi8) LINK(x_div, fdiv) LINK(x_ph, fph) LINK(x_gpl, fgpl) LINK(x_mesh, fmesh) LINK(x_fault, ffault) LINK(x_cr, fcr) LINK(x_tba, ftba)
 #undef LINK
     VkPhysicalDeviceVulkan13Features f13 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES, .pNext = chain};
@@ -265,6 +282,13 @@ static int init_once(void) {
     ffault.deviceFaultVendorBinary = VK_FALSE; g_fault_on = x_fault && ffault.deviceFault;   // (the vendor's binary dump: not read)
     fcr.inheritedConditionalRendering = VK_FALSE; V.cond_render = x_cr && fcr.conditionalRendering;   // (no secondary command buffers)
     V.tb_align = x_tba && ftba.texelBufferAlignment;
+#ifdef NX_FSR4
+    fdb.descriptorBufferCaptureReplay = VK_FALSE;   // (Vela's provider: descriptor buffers without capture-replay)
+    V.fsr4 = x_fsr4 && fmdt.mutableDescriptorType && fdb.descriptorBuffer && fcsd.computeDerivativeGroupLinear;
+    if (x_fsr4) VLOG("Vela FSR 4: device extensions on (mutable descriptor types %d, descriptor buffers %d, compute derivatives %d)", fmdt.mutableDescriptorType, fdb.descriptorBuffer, fcsd.computeDerivativeGroupLinear);
+#else
+    (void)x_fsr4;
+#endif
     // Mesh shading: the task and mesh stages only (multiview, shading-rate and query support each need more of the device than the replay enables or uses)
     fmesh.multiviewMeshShader = VK_FALSE; fmesh.primitiveFragmentShadingRateMeshShader = VK_FALSE; fmesh.meshShaderQueries = VK_FALSE;
     if (x_mesh && !fmesh.meshShader) fmesh.taskShader = VK_FALSE;   // (task shading is of no use without mesh shading)

@@ -161,6 +161,53 @@ int vka_dlss_scale(VkCommandBuffer cb, VkImageView in, int sx, int sy, int iw, i
 }
 int vka_dlss_ready(void) { return dl_ready(); }
 
+// Vela's NPU frame generation with the game's own motion (DM_VK_VELAFG, live; AppRun NX_VELA_FG=1 sets it with VELA_NPUFG=1 and VELA_NPUFG_GAMEMV=1). Vela's
+// implicit layer VK_LAYER_VELA_npufg (zrprod9-cmyk/vela, GPL-3.0; only its published 256-byte interface is followed here, no code of it) watches vkCmdUpdateBuffer
+// calls of exactly 256 bytes that start with "VELAFGM1" (ABI 1, npu-layer/npufg/vela_fg_abi.h): it copies the named motion and depth images into its own ring in
+// that command buffer and generates its frames from them in place of the optical flow it otherwise estimates. Without the layer the write lands in our own
+// 256-byte buffer and nothing else happens. The images are this evaluation's DLSS inputs, in GENERAL, the render rectangle iw x ih at their origin (as GSR2 reads
+// them); the motion scale is GSR2's (raw vector -> UV delta to the previous frame, Vela's MV_NORM_UV), the depth reversed (near = 1, as GSR2 reads it),
+// DM_VK_VELAFG_JMV=1 says the vectors carry the jitter, DM_VK_VELAFG_DINV=0 a depth that is not reversed. Level 0 of layer 0 only (what the layer copies)
+enum { VFG_DEPTH_INV = 1u << 0, VFG_JITTERED_MV = 1u << 2, VFG_RESET = 1u << 4, VFG_MV_NORM_UV = 1u << 7 };
+typedef struct {
+    uint64_t magic; uint32_t ver, op, flags, seq;
+    uint64_t mv_img, depth_img, hudless_img, ui_img;
+    uint32_t mv_fmt, depth_fmt, mv_w, mv_h, depth_w, depth_h, render_w, render_h, display_w, display_h, mv_layout, depth_layout;
+    float mv_scale[2], jitter[2];
+    uint32_t hudless_fmt, hudless_layout, hudless_w, hudless_h, reserved[30];
+} vela_fg_mark;
+_Static_assert(sizeof(vela_fg_mark) == 256 && offsetof(vela_fg_mark, mv_img) == 24 && offsetof(vela_fg_mark, mv_fmt) == 56 && offsetof(vela_fg_mark, mv_scale) == 104,
+               "Vela's VelaFgMetaCmd layout (ABI 1)");
+static struct { int state; VkBuffer buf; VkDeviceMemory mem; uint32_t seq; } VF;
+static void vela_fg_mark_emit(VkCommandBuffer cb, const p_dlss *o, vka_img *di, uint32_t dlv, vka_img *mi, uint32_t mlv, int iw, int ih, float mvx, float mvy, float jx, float jy) {
+    if (!VKA_ENV("DM_VK_VELAFG", 0) || VF.state < 0 || !di || !mi) return;
+    if (dlv || mlv || iw < 320 || ih < 180) { VRED_ONCE("Vela FrameGen: depth / motion at level %u / %u, input %dx%d: no motion mark (level 0, at least 320x180)", dlv, mlv, iw, ih); return; }
+    if (!VF.state) {
+        VF.state = -1;
+        VkBufferCreateInfo bi = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = sizeof(vela_fg_mark), .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT};
+        VkMemoryRequirements mr = {0};
+        if (vk.vkCreateBuffer(V.dev, &bi, NULL, &VF.buf)) { VF.buf = VK_NULL_HANDLE; VRED("Vela FrameGen: no marker buffer"); return; }
+        vk.vkGetBufferMemoryRequirements(V.dev, VF.buf, &mr);
+        VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size, .memoryTypeIndex = vka_mem_type(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0)};
+        if (ai.memoryTypeIndex == UINT32_MAX || vk.vkAllocateMemory(V.dev, &ai, NULL, &VF.mem) || vk.vkBindBufferMemory(V.dev, VF.buf, VF.mem, 0)) {
+            if (VF.mem) vk.vkFreeMemory(V.dev, VF.mem, NULL);
+            vk.vkDestroyBuffer(V.dev, VF.buf, NULL); VF.buf = VK_NULL_HANDLE; VF.mem = VK_NULL_HANDLE; VRED("Vela FrameGen: no marker buffer memory"); return;
+        }
+        VF.state = 1;
+    }
+    vela_fg_mark m = {.magic = 0x314D4746414C4556ull, .ver = 1, .op = 1, .seq = ++VF.seq};
+    m.flags = VFG_MV_NORM_UV | (VKA_ENV("DM_VK_VELAFG_DINV", 1) ? VFG_DEPTH_INV : 0) | (VKA_ENV("DM_VK_VELAFG_JMV", 0) ? VFG_JITTERED_MV : 0) | (o->reset ? VFG_RESET : 0);
+    m.mv_img = (uint64_t)(uintptr_t)mi->img; m.depth_img = (uint64_t)(uintptr_t)di->img;
+    m.mv_fmt = (uint32_t)mi->f.vk; m.depth_fmt = (uint32_t)di->f.vk;
+    m.mv_w = mi->w; m.mv_h = mi->h; m.depth_w = di->w; m.depth_h = di->h;
+    m.render_w = (uint32_t)iw; m.render_h = (uint32_t)ih; m.display_w = mi->w; m.display_h = mi->h;   // the targets' full size (1920x1080 in Elden Ring)
+    m.mv_layout = m.depth_layout = VK_IMAGE_LAYOUT_GENERAL;
+    float sgn = VKA_ENVF("DM_VK_VELAFG_MV", 1); m.mv_scale[0] = mvx * sgn; m.mv_scale[1] = mvy * sgn; m.jitter[0] = jx; m.jitter[1] = jy;
+    vk.vkCmdUpdateBuffer(cb, VF.buf, 0, sizeof m, &m);
+    if (VF.seq == 1) VLOG("Vela FrameGen: motion marks on (motion VkFormat %d %ux%u, depth VkFormat %d %ux%u, render %dx%d, display %ux%u, scale %.6f %.6f, flags %#x)",
+                          mi->f.vk, mi->w, mi->h, di->f.vk, di->w, di->h, iw, ih, m.display_w, m.display_h, mvx, mvy, m.flags);
+}
+
 int vka_dlss_run(VkCommandBuffer cb, const p_dlss *o, int mode, vka_img *s, uint32_t sl, VkFormat sfmt, int sx, int sy, int iw, int ih, vka_img *d, uint32_t dl, int enc, int dx, int dy, int ow, int oh) {
     if (mode < 2 || mode > 3 || !dl_ready()) return 0;
     if (d->f.kind) { VRED_ONCE("DLSS stand-in: an integer or depth output (VkFormat %d): the bilinear path instead", d->f.vk); return 0; }
@@ -180,6 +227,8 @@ int vka_dlss_run(VkCommandBuffer cb, const p_dlss *o, int mode, vka_img *s, uint
         if (!dv || !mv) { VRED_ONCE("DLSS stand-in: GSR2 without a sampled depth (%s) or motion (%s) image: FSR 1 instead", dv ? "ok" : "none", mv ? "ok" : "none"); mode = 2; }
         else {
             if (o->base[DLSS_DEPTH][0] || o->base[DLSS_DEPTH][1] || o->base[DLSS_MOTION][0] || o->base[DLSS_MOTION][1]) VRED_ONCE("DLSS stand-in: depth / motion rectangles away from the origin: read from the origin");
+            float sg0 = VKA_ENVF("DM_VK_GSR2_MV", 1);   // GSR2's motion scale (mvs below): Vela's frame generation takes the same UV delta
+            vela_fg_mark_emit(cb, o, di, dlv, mi, mlv, iw, ih, (o->mv[0] ? o->mv[0] : 1.0f) / (float)iw * sg0, (o->mv[1] ? o->mv[1] : 1.0f) / (float)ih * sg0, jx, jy);
             int f = 0, g;
             if (!(g = wimg_get(cb, &D.ycc, iw, ih)) || !(g = wimg_get(cb, &D.mdc, iw, ih))) return 0;
             for (int k = 0; k < 2; k++) {
@@ -222,6 +271,15 @@ int vka_dlss_run(VkCommandBuffer cb, const p_dlss *o, int mode, vka_img *s, uint
             { VkImageView in[4] = {D.h[D.hc].view, D.mdc.view, D.ycc.view, D.ycc.view}; VkSampler sm[4] = {D.ls, D.ls, D.ns, D.ns}; dpass(cb, P_GUP, in, sm, D.h[cur].view, D.e.view, &pc1, ow, oh); }
             D.hc = cur;
             how = "GSR2 3-pass + RCAS";
+        }
+    }
+    if (mode == 2 && VKA_ENV("DM_VK_VELAFG", 0)) {   // FSR 1 needs no depth or motion, Vela's frame generation does
+        const tex_t *dt = o->tex[DLSS_DEPTH], *mt = o->tex[DLSS_MOTION];
+        vka_img *di = dt ? vka_tex_get(dt, cb) : NULL, *mi = mt ? vka_tex_get(mt, cb) : NULL;
+        uint32_t dlv = 0, mlv = 0;
+        if (di && mi && (di->aspect & VK_IMAGE_ASPECT_DEPTH_BIT) && (mi->aspect & VK_IMAGE_ASPECT_COLOR_BIT) && vka_img_lv(di, &dlv) && vka_img_lv(mi, &mlv)) {
+            float sg0 = VKA_ENVF("DM_VK_GSR2_MV", 1);
+            vela_fg_mark_emit(cb, o, di, dlv, mi, mlv, iw, ih, (o->mv[0] ? o->mv[0] : 1.0f) / (float)iw * sg0, (o->mv[1] ? o->mv[1] : 1.0f) / (float)ih * sg0, jx, jy);
         }
     }
     if (mode == 2) {

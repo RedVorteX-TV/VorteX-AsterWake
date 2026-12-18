@@ -640,6 +640,10 @@ DM_VK_GSR2_CLARITY	player	`=<0..4>` (Android, live, default 2) the GSR2 stand-in
 DM_VK_GSR2_HMIN	diagnostic	`=<h>` (Android, live, default 0.1) GSR2's history weight floor
 DM_VK_GSR2_KFOV	diagnostic	`=<k>` (Android, live, default 1) GSR2's depth-clip field-of-view factor
 DM_VK_GSR2_MINLERP	diagnostic	`=<m>` (Android, live, default 0.3) GSR2's minimum lerp contribution
+DM_VK_VELAFG	setting	(Linux, live) `1`: the DLSS stand-in hands the game's motion vectors and depth to Vela's NPU frame generation layer (VK_LAYER_VELA_npufg, VELAFGM1 marks). Set by AppRun with `NX_VELA_FG=1`
+DM_VK_VELAFG_DINV	diagnostic	(Linux, live) Vela FrameGen marks: the depth is reversed (default `1`)
+DM_VK_VELAFG_JMV	diagnostic	(Linux, live) Vela FrameGen marks: the motion vectors carry the jitter (default `0`)
+DM_VK_VELAFG_MV	diagnostic	(Linux, live) Vela FrameGen marks: the motion vectors' sign (default `1`; `-1` for A/B)
 DM_VK_GSR2_MV	diagnostic	(Android, live) the sign of the game's motion vectors for GSR2 (default `1`; `-1` for A/B)
 DM_VK_GSR2_MVNEAR	diagnostic	`=<0|1>` (Android, live) overrides the GSR2 tune's motion source: `1` the output pixel's render texel, `0` bilinear
 DM_VK_GSR2_SFCAP	diagnostic	`=<cap>` (Android, live) overrides the GSR2 tune's cap of the still-pixel history box size (upstream 20)

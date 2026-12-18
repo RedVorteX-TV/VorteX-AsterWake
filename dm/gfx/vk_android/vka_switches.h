@@ -163,6 +163,10 @@
     X(DM_VK_GSR2_KFOV,           1, live, present, "", 0, "=<k>: GSR2's depth-clip field-of-view factor") \
     X(DM_VK_GSR2_MINLERP,        0.3f, live, present, "", 0, "=<m>: GSR2's minimum lerp contribution") \
     X(DM_VK_GSR2_MV,             1, live, present, "", 0, "the sign of the game's motion vectors for GSR2 (default 1; -1 for A/B)") \
+    X(DM_VK_VELAFG,              0, live, present, "", 0, "=1: the DLSS stand-in hands the game's motion vectors and depth to Vela's NPU frame generation layer (VELAFGM1 marks; AppRun NX_VELA_FG=1)") \
+    X(DM_VK_VELAFG_DINV,         1, live, present, "", 0, "Vela FrameGen marks: the depth is reversed (1 = near; default 1)") \
+    X(DM_VK_VELAFG_JMV,          0, live, present, "", 0, "Vela FrameGen marks: the motion vectors carry the jitter (default 0)") \
+    X(DM_VK_VELAFG_MV,           1, live, present, "", 0, "Vela FrameGen marks: the motion vectors' sign (default 1; -1 for A/B)") \
     X(DM_VK_GSR2_MVNEAR,         NAN, live, present, "", 0, "=<0|1>: overrides the GSR2 tune's motion source: 1 the output pixel's render texel, 0 bilinear") \
     X(DM_VK_GSR2_SFCAP,          NAN, live, present, "", 0, "=<cap>: overrides the GSR2 tune's cap of the still-pixel history box size (upstream 20)") \
     X(DM_VK_GSR2_TUNE,           -1, live, present, "", 0, "=<0..7>: forces a GSR2 tune row instead of the Motion clarity step: 0 m1, 1 r3, 2 upstream, 3..7 c0..c4;...") \

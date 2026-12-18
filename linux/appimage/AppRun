@@ -422,6 +422,23 @@ if [ -n "${NX_SCENE:-}" ]; then
   if [ -n "$sa" ]; then setdef DM_GAME_ARGS_ADD "$sa"; note "3D resolution $NX_SCENE: DM_GAME_ARGS_ADD $sa"; elif [ -z "$rw" ]; then note "3D resolution $NX_SCENE: not a choice of this game, the game's own"; fi
 fi
 if [ -n "${NX_DRS:-}" ] && gt drs_ctl; then [ "$NX_DRS" -ge 100 ] 2>/dev/null && setdef DM_DRS 100,100 || setdef DM_DRS "$NX_DRS,100"; fi
+# Vela FrameGen (zrprod9-cmyk/vela, its Decky plugin with the NPU package): NX_VELA_FG=1 (a game option) loads Vela's implicit layer VK_LAYER_VELA_npufg
+# (VELA_NPUFG=1) with its game-motion input on (VELA_NPUFG_GAMEMV=1), and the DLSS stand-in hands it the game's motion vectors and depth (DM_VK_VELAFG=1,
+# vka_dlss.c vela_fg_mark_emit). Never two frame generators: our LSFG / ZeroFG are turned off. NX_FRAMEGEN_MULT 2..4 or auto (default 2) is Vela's multiplier
+if [ "${NX_VELA_FG:-0}" = 1 ]; then
+  vl=; for f in "$HOME/.local/share/vulkan/implicit_layer.d/VkLayer_VELA_npu_30_fg.json" "$HOME/.local/share/vulkan/implicit_layer.d/VkLayer_VELA_npufg.json" \
+                /usr/share/vulkan/implicit_layer.d/VkLayer_VELA_npufg.json /etc/vulkan/implicit_layer.d/VkLayer_VELA_npufg.json; do [ -f "$f" ] && { vl=$f; break; }; done
+  if [ -n "$vl" ]; then
+    export VELA_NPUFG=1 VELA_NPUFG_GAMEMV=1 DM_VK_VELAFG=1 DM_LSFG=0 DM_ZEROFG=0 NX_FRAMEGEN=0
+    # the host runs with HOME (and XDG_DATA_HOME) in the game's own folder, where the Vulkan loader would never find a layer of the real ~/.local/share
+    export VK_ADD_IMPLICIT_LAYER_PATH="${vl%/*}${VK_ADD_IMPLICIT_LAYER_PATH:+:$VK_ADD_IMPLICIT_LAYER_PATH}"
+    setdef VELA_FG_MULT "${NX_FRAMEGEN_MULT:-2}"
+    # Vela's default fused network (RIFE) turns the game-motion input off: AMD's FSR 4 ML FG network (optical flow in menus, Stage 3 alone with our vectors)
+    setdef VELA_NPUFG_FUSED_SOCK fsr4npud_mlfi_fused_320_w8a8
+    setdef VELA_NPUFG_LOG_FILE "$DATA/logs/vela-fg.log"
+    note "frame generation: Vela NPU x$VELA_FG_MULT with the game's motion vectors ($vl)"
+  else note "Vela FrameGen asked for, but Vela's NPU frame generation layer is not installed (Decky plugin + NPU package)"; fi
+fi
 if [ "${NX_FRAMEGEN:-0}" = 1 ]; then
   dll=${NX_FRAMEGEN_DLL:-}
   [ -n "$dll" ] || for d in "$HOME/.local/share/Steam/steamapps/common/Lossless Scaling" "$HOME/.steam/steam/steamapps/common/Lossless Scaling"; do [ -f "$d/Lossless.dll" ] && { dll="$d/Lossless.dll"; break; }; done

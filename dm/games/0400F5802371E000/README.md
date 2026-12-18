@@ -33,6 +33,20 @@ player's own game (about 44 GB). Upstream tested it on Android (REDMAGIC 11S Pro
 
 Not merged: upstream's Android launcher (Java UI, app ID, icons), its Rust decoder and a crash-log probe.
 
+## Vela FrameGen with the game's motion vectors (Linux, 2026-12-18; plan in VELA.md, phase 1)
+
+- Game option *Vela FrameGen (NPU) with the game's motion vectors* = `NX_VELA_FG=1` (AppRun): loads Vela's implicit layer `VK_LAYER_VELA_npufg`
+  (`VELA_NPUFG=1`, `VELA_NPUFG_GAMEMV=1`, `VELA_FG_MULT` = `NX_FRAMEGEN_MULT` or 2), adds its manifest folder to `VK_ADD_IMPLICIT_LAYER_PATH` (the host runs with
+  HOME in the game's folder, where the loader never finds `~/.local/share/vulkan`), picks AMD's fused network `mlfi_fused_320_w8a8` (Vela's default RIFE network
+  ignores game motion) and turns LSFG / ZeroFG off. Layer log: `~/.local/share/asterwake/0400F5802371E000/logs/vela-fg.log`.
+- `vka_dlss.c` `vela_fg_mark_emit`: every DLSS evaluation writes the 256-byte `VELAFGM1` mark (Vela's published ABI 1, our own struct) with the DLSS motion
+  (R16G16_SFLOAT) and depth (D24_UNORM_S8_UINT) images, render rectangle (960x540 at 50 %), GSR2's motion scale (raw -> UV delta), reversed depth (NVN's DLSS flags 0x4a
+  say so too) and the reset flag. Switches `DM_VK_VELAFG`, `_DINV`, `_JMV`, `_MV` (docs/env_switches.tsv).
+- Tested on the Odin 3 with Vela 0.28.0 (Decky plugin + NPU package), scripted runs on a copy of the save, camera turns both ways: the layer logs
+  `VELAFGM1 GameMV+Depth active!`, in play every generated frame uses the game's vectors (`gm` 240 of 240 per interval), and Vela's dead-motion detector never
+  fired; with the sign flipped (`DM_VK_VELAFG_MV=-1`, negative control) it fired 6 times. Game frame rate unchanged (40 cap: 38-40), about 80 shown.
+  Not yet judged by eye in Game Mode.
+
 ## Options (Options of the game, or `~/.config/asterwake/0400F5802371E000.env`)
 
 | line | effect |

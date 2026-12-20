@@ -202,6 +202,27 @@ prepare() {
 # toolbox it was built from): fetches the fork (origin) and upstream, shows what is new, merges it (fast-forward from the fork, then upstream's main; a
 # conflict is aborted and left to a person), pushes the result to the fork, builds again and starts the new AppImage. A pack is only to be prepared again
 # when the new shader ABI differs from the old one (the host plays another version's library of its own ABI)
+# Every game's saves copied before an update (Banana Native 0.4.0's "back up saves before updating", Android UpdateBackup.java): <data>/<ID>/save into
+# <data>/save-backups/<ID>/<stamp>-before-<why>. A save with no file, of a game that runs (its .running lock is held) or that holds what its newest backup
+# holds (the list of names, sizes and times) is skipped, so repeated updates do not pile up copies. Nothing is ever deleted or overwritten here.
+#   backup_saves <why> [ID]
+backup_saves() {
+  why=$1; only=$2; root="${XDG_DATA_HOME:-$HOME/.local/share}/asterwake"; n=0
+  for d in "$root"/[0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F]/save; do
+    [ -d "$d" ] || continue; g=${d%/save}; id=${g##*/}
+    [ -z "$only" ] || [ "$id" = "$only" ] || continue
+    [ -n "$(find "$d" -type f -print -quit 2>/dev/null)" ] || continue
+    if command -v flock >/dev/null && ! ( exec 8>>"$g/.running"; flock -n 8 ); then note "save backup: $id is running, skipped"; continue; fi
+    sig=$(cd "$d" && find . -type f -printf '%P\t%s\t%T@\n' | sort | sha256sum | cut -c1-64)
+    b="$root/save-backups/$id"; last=$(ls -1d "$b"/*-before-*/ 2>/dev/null | sort | tail -1)
+    [ -n "$last" ] && [ "$(cat "$last/.manifest" 2>/dev/null)" = "$sig" ] && continue
+    dst="$b/$(date +%Y%m%d-%H%M%S)-before-$why"; k=1; while [ -e "$dst" ]; do k=$((k + 1)); dst="$b/$(date +%Y%m%d-%H%M%S)-before-$why-$k"; done
+    mkdir -p "$b"; rm -rf "$dst.part"
+    if cp -a "$d" "$dst.part" && echo "$sig" > "$dst.part/.manifest" && mv "$dst.part" "$dst"; then n=$((n + 1)); note "save backup: $id -> $dst"
+    else rm -rf "$dst.part"; note "save backup: copying $id failed"; fi
+  done
+  note "save backup before $why: $n copied"; echo "save backup before $why: $n copied"
+}
 update() {
   Z() { zenity --title="Update Asterwake" --width=560 "$@" 2>/dev/null; }
   BS="$APPDIR/usr/share/asterwake/build-source"; [ -f "$CONF/build-source" ] && BS="$CONF/build-source"
@@ -211,6 +232,7 @@ update() {
   if pgrep -f "[u]sr/bin/nxhost_" >/dev/null; then Z --error --text="A game is running. Close it first."; return; fi
   if pgrep -f "[s]cripts/pack_android.py" >/dev/null; then Z --error --text="A game is being prepared. Wait until it is done."; return; fi
   ULOG="${XDG_DATA_HOME:-$HOME/.local/share}/asterwake/update.log"; mkdir -p "${ULOG%/*}"; : > "$ULOG"
+  backup_saves update >>"$ULOG" 2>&1
   g() { git -C "$R" "$@" >>"$ULOG" 2>&1; }
   [ -z "$(git -C "$R" status --porcelain --untracked-files=no 2>/dev/null)" ] ||
     { Z --error --text="The source checkout ($(tilde "$R")) has uncommitted changes: commit or discard them first, then update."; return; }
@@ -333,6 +355,7 @@ case "$1" in
       python3 "$APPDIR/usr/share/asterwake/steam_shortcut.py" "$@" --exe "$SELF" --icon "$I/asterwake.png" --launcher; exit $? ;;
   --write-settings) write_settings; exit 0 ;;
   --list) ids; exit 0 ;;
+  --backup-saves) shift; backup_saves "${1:-manual}" "$2"; exit 0 ;;
   --update) [ $GUI = 1 ] || { echo "--update needs a desktop (zenity); from a terminal: linux/appimage/odin-build-appimage.sh in the source checkout"; exit 2; }; update; exit 0 ;;
   --selftest) id=${2:-$(ids | head -1)}; [ -x "$BIN/nxhost_$id" ] || die "no host for $id here"; exec "$BIN/nxhost_$id" --vk-selftest 60 ;;
 esac

@@ -437,7 +437,8 @@ def prepare_scripts(nup, out):
     src = os.path.join(PE, 'src-' + SRC['commit'][:12])
     tools = f'exec sh {shq(PACKSRC)} tools' if not tools_ready() else None
     i = nup_title_id(nup) or ''
-    pack = (f'd=$(sh {shq(PACKSRC)} profile {i}) || exit 1; DM_GAMES_DIR="${{d%/*}}" NX_PACK_ENV="{PE}" exec "{src}/linux/tools/linux-pack.sh" {shq(nup)} '
+    again = f'[ -d "{out}" ] && "{SELF}" --backup-saves prepare {i}; ' if i else ''   # (Prepare again: that game's saves first)
+    pack = (again + f'd=$(sh {shq(PACKSRC)} profile {i}) || exit 1; DM_GAMES_DIR="${{d%/*}}" NX_PACK_ENV="{PE}" exec "{src}/linux/tools/linux-pack.sh" {shq(nup)} '
             f'-j 4 -J 6 --made-by "AppImage {SRC["commit"]}" --out "{out}.new"')
     return tools, pack, src
 
@@ -559,7 +560,7 @@ def update_script(u):
     """The script that downloads the new AppImage beside this one and puts it in its place (checked: size, sha256 when GitHub gives it, ELF)"""
     new = SELF + '.new'
     chk = f'[ "$(sha256sum "{new}" | cut -d" " -f1)" = "{u["sha256"]}" ] || {{ echo "[RED] the download is not the release file (sha256)"; rm -f "{new}"; exit 1; }}; ' if u.get('sha256') else ''
-    return (f'set -e; rm -f "{new}"; echo "stage: Downloading {u["tag"]}…"; curl -fsSL --retry 3 --connect-timeout 30 --speed-limit 1024 --speed-time 90 '
+    return (f'"{SELF}" --backup-saves update || true; set -e; rm -f "{new}"; echo "stage: Downloading {u["tag"]}…"; curl -fsSL --retry 3 --connect-timeout 30 --speed-limit 1024 --speed-time 90 '
             f'-o "{new}" {shq(u["url"])} || {{ rm -f "{new}"; echo "[RED] the download failed (no network?)"; exit 1; }}; '
             f'[ "$(stat -c %s "{new}")" = "{u["size"]}" ] || {{ echo "[RED] the download is incomplete"; rm -f "{new}"; exit 1; }}; ' + chk +
             f'[ "$(head -c 4 "{new}" | od -An -c | tr -d " ")" = "177ELF" ] || {{ echo "[RED] the download is not an AppImage"; rm -f "{new}"; exit 1; }}; '

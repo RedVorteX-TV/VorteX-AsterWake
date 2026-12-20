@@ -2174,6 +2174,15 @@ static int resolve(const prog_t *p, int st, vka_shader **out, unsigned *bad) {
     if (ps.bad & (1u << st | VKA_BAD_MISSING)) { *bad |= 1u << st | (ps.bad & VKA_BAD_MISSING); return 1; }   // (VKA_BAD_MISSING kept: not the device's cause)
     *out = ps.sh[st]; return 1;
 }
+// The tessellation declaration of a program's hull (st 3) or domain (st 4) shader, from the program cache resolve() fills (vka_prog_shaders reads it from the shader's own
+// position in the program; PR #14, 65c7013). DM_VK_TESS_FIX=0 asks by NVN stage as before, for A/B runs
+static uint16_t resolve_tess(const prog_t *p, int st) {
+    vka_shader *sh; unsigned bad = 0;
+    if (!p || (st != 3 && st != 4) || !resolve(p, st, &sh, &bad)) return 0;
+    uint64_t sr = p->serial; typeof(g_pm[0]) *m = &g_pm[(sr ^ sr >> 6) & 63];
+    if (sr && m->serial == sr) return m->ps.tess[st == 4];
+    vka_progsh ps; return vka_prog_shaders(p, &ps) ? ps.tess[st == 4] : 0;
+}
 // Vertex input: an attribute per input location the vertex shader reads (Location = NVN attribute index), each from its stream; an input no attribute feeds reads the
 // default buffer (vka_vdef.h, at binding VI.zb with stride 0): (0, 0, 0, 1.0) as raw words when the attribute is absent, zeros when its format is not mapped.
 // With VK_EXT_vertex_input_dynamic_state the descriptions are set per draw, else they go into the pipeline key
@@ -3194,7 +3203,8 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     if (!mesh) key_topology(&k, topo, d);   // (a mesh pipeline's topology stays 0)
     // Elden Ring (0xm3trix/elden-native): NVN2 tessellation execution modes from the programs' control sections, and the Guidance of Grace ribbons
     if (k.patch_cp && d->bst[4] && !strcmp(DM_GAME_ID, "0400F5802371E000") && VKA_ENV("DM_ER_TESS_MODE", 1))
-        k.tess_mode = (uint8_t)vka_tess_mode(vka_tess_decl(tess_ctl(d->bst[4], 4)), vka_tess_decl(tess_ctl(d->bst[3], 3)));
+        k.tess_mode = VKA_ENV("DM_VK_TESS_FIX", 1) ? (uint8_t)vka_tess_mode(resolve_tess(d->bst[4], 4), resolve_tess(d->bst[3], 3))
+                                                   : (uint8_t)vka_tess_mode(vka_tess_decl(tess_ctl(d->bst[4], 4)), vka_tess_decl(tess_ctl(d->bst[3], 3)));
     if (k.patch_cp == 1 && !k.tess_mode && sh[3] && sh[4] &&
         vka_er_soft_quad(sh[3]->key, sh[4]->key) &&
         !strcmp(DM_GAME_ID, "0400F5802371E000") && VKA_ENV("DM_ER_FOG_QUADS", 1))

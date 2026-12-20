@@ -1624,6 +1624,9 @@ int vka_prog_shaders(const prog_t *p, vka_progsh *out) {
         if (out->sh[st]) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("program serial %llu has two %s shaders (%016llx, %016llx): the second is used", (unsigned long long)p->serial, stage_name(en->stage), (unsigned long long)out->sh[st]->key, (unsigned long long)key); }
         out->sh[st] = L == LY ? layer_make(LY, key) : vka_shader_make(L, key);
         if (!out->sh[st]) out->bad |= 1u << st;
+        // The tessellation declarations from the control section of the shader at position i of the program (nvn_prog_ctl takes the position, not the NVN stage: from
+        // PR #14, 65c7013; vka_draw.c asked for positions 4 and 3, which a vertex + hull + domain + pixel program does not have, and fell back to its quad guesses)
+        if (st == 3 || st == 4) { uint32_t n = 0; const uint8_t *c = nvn_prog_ctl(p, i, &n); out->tess[st == 4] = c && n >= 0x78 ? vka_tess_decl(c) : 0; }
     }
     // Once for the program, when it lacks a shader or takes one from the layer: the stages the layer lacks and its pairs (a vertex shader of the layer is padded for the
     // pixel shaders it is paired with, so a new pairing of shaders asked for before is recorded too)

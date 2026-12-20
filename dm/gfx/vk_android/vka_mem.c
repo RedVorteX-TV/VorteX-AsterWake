@@ -1266,10 +1266,27 @@ uint64_t vka_addr_run_need(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceS
     return n;
 }
 
+uint64_t nvn_sparse_gen(void);
 uint64_t nvn_sparse_run(uint64_t addr, uint64_t len, uint64_t *physical);
-uint64_t vka_gpu_addr_run(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off) {
-    uint64_t run = vka_addr_run(addr, len, buf, off);
-    if (run || !len) return run;
+// Keep the direct lookup independent of the sparse path's stack and register use.
+static __attribute__((noinline)) uint64_t sparse_buffer_run(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off) {
+    uint64_t run;
+    // Direct hits already have a cheap lookup. Only the recording thread caches
+    // sparse translations, which otherwise take the page-table mutex on every bind.
+    typedef struct { uint64_t addr, len, sg, vp; VkBuffer buf; VkDeviceSize off; } translation;
+    static translation cache[4096];
+    translation *slot = NULL;
+    uint64_t sg = 0, vp = 0;
+    if (__builtin_thread_pointer() == atomic_load_explicit(&g_rlc_tp, memory_order_relaxed)) {
+        sg = vka_mem_gen();
+        vp = nvn_sparse_gen();
+        uint64_t key = addr ^ (len << 32 | len >> 32);
+        slot = &cache[key * 0x9E3779B97F4A7C15ull >> 52];
+        if (slot->addr == addr && slot->len == len && slot->sg == sg && slot->vp == vp) {
+            *buf = slot->buf; *off = slot->off;
+            return len;
+        }
+    }
     uint64_t physical;
     uint64_t mapped = nvn_sparse_run(addr, len, &physical);
     if (!mapped) return 0;
@@ -1278,7 +1295,15 @@ uint64_t vka_gpu_addr_run(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSi
     static _Atomic int logged;
     if (!atomic_exchange(&logged, 1)) VLOG("virtual pool buffer %#llx resolves to %#llx (%llu of %llu bytes placed)",
                                            (unsigned long long)addr, (unsigned long long)physical, (unsigned long long)run, (unsigned long long)mapped);
+    // A partial answer still needs placement checks. A placement or remap
+    // during the lookup leaves the saved generation pair stale on the next call.
+    if (slot && run == len) *slot = (translation){addr, len, sg, vp, *buf, *off};
     return run;
+}
+uint64_t vka_gpu_addr_run(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off) {
+    uint64_t run = vka_addr_run(addr, len, buf, off);
+    if (run || !len) return run;
+    return sparse_buffer_run(addr, len, buf, off);
 }
 int vka_gpu_addr(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off) {
     return len != 0 && vka_gpu_addr_run(addr, len, buf, off) == len;

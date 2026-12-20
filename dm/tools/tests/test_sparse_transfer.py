@@ -19,6 +19,13 @@ class Transfers(unittest.TestCase):
     def test_runs(self):
         source = """
 #include <stdint.h>
+#include <stddef.h>
+static int owner, walks;
+static _Atomic(void *) g_rlc_tp = &owner;
+#define __builtin_thread_pointer() ((void *)&owner)
+static uint64_t sg = 1, vp = 1;
+static uint64_t vka_mem_gen(void) { return sg; }
+static uint64_t nvn_sparse_gen(void) { return vp; }
 #include <stdatomic.h>
 #include <assert.h>
 typedef uint64_t VkBuffer, VkDeviceSize;
@@ -30,6 +37,7 @@ static void mtl_pool_need(const void *p, uint64_t n, const char *why) {
     if (page >= 4 && page < 12) placed[page] = 1;
 }
 static uint64_t nvn_sparse_run(uint64_t a, uint64_t n, uint64_t *p) {
+    walks++;
     unsigned page = a / 4096;
     if (page >= 4 || !pages[page]) return 0;
     *p = pages[page] * 4096 + a % 4096;
@@ -43,6 +51,7 @@ static uint64_t vka_addr_run(uint64_t a, uint64_t n, VkBuffer *b, VkDeviceSize *
     return n < 2048 - *o ? n : 2048 - *o;
 }
 """
+        source += function('vka_mem.c', 'static __attribute__((noinline)) uint64_t sparse_buffer_run(')
         for sig in ('uint64_t vka_gpu_addr_run(', 'int vka_gpu_addr(', 'uint64_t vka_addr_run_need('):
             source += function('vka_mem.c', sig)
         source += function('vka_draw.c', 'static int mdi_ranges(')
@@ -55,9 +64,19 @@ int main(void) {
     assert(vka_addr_run_need(2044, 16, &b, &o, "dst") == 4);
     assert(!mdi_ranges(4092, 8192, 1, 16, 16, &b, &o, &c, &p));
     assert(mdi_ranges(4096, 8192, 2, 16, 16, &b, &o, &c, &p) && b == 12 && c == 16);
-    pages[1] = 7;
+    walks = 0;
+    for (int i = 0; i < 2; i++)
+        assert(vka_gpu_addr_run(4096, 48, &b, &o) == 48 && b == 12);
+    assert(walks == 1);
+    sg++;
+    assert(vka_gpu_addr_run(4096, 48, &b, &o) == 48 && walks == 2);
+    g_rlc_tp = NULL;
+    assert(vka_gpu_addr_run(4096, 48, &b, &o) == 48 && walks == 3);
+    g_rlc_tp = &owner;
+    pages[1] = 7; vp++;
+    assert(vka_gpu_addr_run(4096, 48, &b, &o) == 48 && b == 14);
     assert(vka_addr_run_need(4096, 16, &b, &o, "remap") == 16 && b == 14);
-    pages[1] = 0;
+    pages[1] = 0; vp++;
     assert(!vka_addr_run_need(4096, 16, &b, &o, "hole"));
     assert(vka_addr_run_need(11*4096, 16, &b, &o, "lazy") == 16 && b == 22);
 }

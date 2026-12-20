@@ -41,6 +41,11 @@ PICTURE = [
     ('NX_FPS_CAP', 'Frame rate cap', 'The most frames a second the game runs at.', [(None, "The game's own"), ('30', '30 fps'), ('40', '40 fps'), ('45', '45 fps'), ('60', '60 fps')], None),
     ('DM_VK_PRESENT_SCALE', 'Upscaler', 'How the picture is scaled to the screen.',
      [(None, 'Default'), ('sgsr1', 'SGSR 1 (sharp)'), ('fsr1', 'FSR 1'), ('bicubic', 'Bicubic'), ('bilinear', 'Bilinear'), ('nearest', 'Nearest')], None),
+    # (Banana Native 0.4.0's Game resolution, 0559314a: DM_WINDOW_SIZE for a game sized by its window getters (window_fn), its dynamic resolution's levels
+    # (res_levels) or its render configurations (render_cfg): loader.c window_apply / res_levels, hle_render.c. Phone 900p is the new step between 1080p and 720p)
+    ('DM_WINDOW_SIZE', 'Game resolution', "The size the game renders at. Lower is lighter on the GPU.",
+     [(None, "Default (the game's own)"), ('1920x1080', '1080p'), ('1600x900', '900p'), ('1280x720', '720p'), ('960x540', '540p')],
+     lambda p: _has(p, 'window_fn') or _has(p, 'res_levels') or _has(p, 'render_cfg')),
     ('DM_OPMODE', 'Console mode', 'How the game thinks it is played. Docked draws more.', [(None, 'Default (handheld)'), ('handheld', 'Handheld'), ('docked', 'Docked (TV)')], None),
     ('DM_VK_VEGETATION', 'Full vegetation', 'All the grass and leaves. Off is faster.', [(None, 'On'), ('0', 'Off')], lambda p: _has(p, 'mesh_vegetation_cut')),
     ('DM_VK_STRETCH', 'Stretch to screen', 'Fills the screen instead of keeping the picture shape.', [(None, 'Off'), ('1', 'On')], None),

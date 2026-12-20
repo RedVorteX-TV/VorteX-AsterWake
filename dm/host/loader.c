@@ -789,11 +789,24 @@ static void elden_resolution(module_t *m) {
     if (output && (!strcmp(output, "720") || !strcmp(output, "900"))) {
         unsigned h = atoi(output), w = h * 16 / 9;
         uint32_t *size = m->size >= 0x4306808 ? (uint32_t *)(m->base + 0x4306800) : NULL;
-        if (size && size[0] == 1920 && size[1] == 1080) {
+        // At 720 the framebuffer stays 1920x1080, as in PR #14: the patches below put the scene and DLSS at 1280x720 inside it. Writing 1280x720 here too made the
+        // targets 1280x720 while the composite still sampled them as 1920x1080 (the 3D cut and enlarged, 2026-12-20)
+        if (h == 720) size = NULL;
+        else if (size && size[0] == 1920 && size[1] == 1080) {
             size[0] = w;
             size[1] = h;
             LOG("ER resolution: output %ux%u", w, h);
-        } else LOG("[RED] ER resolution: unrecognized framebuffer defaults");
+        } else if (h != 720) LOG("[RED] ER resolution: unrecognized framebuffer defaults");
+        // (From PR #14, bebeecf0 er_handheld_res_apply.) Handheld mode sizes the 3D scene and the DLSS network for 864 lines whatever the output: half = 432 at
+        // main+0x2c94d78 (mov w8) and max_h = 864 at main+0x2c94df4 (mov x8), so a 720p output still rendered 1536x864 and was scaled down. Both take the output's height
+        // here, and the dynamic resolution's step table skips 720 at main+0x2c99270 (b.eq), which would snap 720 to 684 (95 %) with a border right and bottom: a nop
+        uint32_t *half = (uint32_t *)(m->base + 0x2c94d78), *maxh = (uint32_t *)(m->base + 0x2c94df4), *skip = (uint32_t *)(m->base + 0x2c99270);
+        if (h < 864 && m->text_end >= 0x2c99274 && *half == 0x52803608u && *maxh == 0xd2806c08u && *skip == 0x54fffd80u) {
+            *half = 0x52800008u | ((h / 2u) << 5);
+            *maxh = 0xd2800008u | (h << 5);
+            *skip = 0xd503201fu;
+            LOG("ER resolution: handheld scene and DLSS sized for %ux%u, not 1536x864", w, h);
+        } else if (h < 864) LOG("[RED] ER resolution: unrecognized handheld render size instructions; the scene stays 1536x864");
     }
     // The scene scale defaults to 50 %: the game's DLSS network is 1/2 (method 0, 768x432 into 1536x864) and the host reports that one input size (hle_nvn.c
     // nvnDlssNetworkBuilderGetOptimalSettings), so the game declares 768x432 whatever it renders. Its dynamic scale renders at up to 100 % here, and the stand-in then

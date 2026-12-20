@@ -267,7 +267,9 @@ static int oq_on(void) {
     OQ.hreset = (PFN_vkResetQueryPool)vk.vkGetDeviceProcAddr(V.dev, "vkResetQueryPool"); OQ.get = (PFN_vkGetQueryPoolResults)vk.vkGetDeviceProcAddr(V.dev, "vkGetQueryPoolResults");
     PFN_vkCreateQueryPool create = (PFN_vkCreateQueryPool)vk.vkGetDeviceProcAddr(V.dev, "vkCreateQueryPool");
     if (!f12.hostQueryReset || !OQ.hreset) { VRED("occlusion queries: the device has no host query reset: every samples-passed report writes 1"); return 0; }
-    OQ.precise = f2.features.occlusionQueryPrecise != 0;
+    // DM_VK_OQ_PRECISE=0 (from PR #14, bebeecf0): queries without VK_QUERY_CONTROL_PRECISE_BIT even where the device counts precisely: the game reads its reports as
+    // visible / not visible, and a count that is only nonzero may be cheaper on Adreno (measured in PR14-RESULTADOS.md)
+    OQ.precise = f2.features.occlusionQueryPrecise != 0 && VKA_ENV("DM_VK_OQ_PRECISE", 1);
     VkQueryPoolCreateInfo ci = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, .queryType = VK_QUERY_TYPE_OCCLUSION, .queryCount = OQ_N};
     VkResult r = create && vk.vkCmdBeginQuery && vk.vkCmdEndQuery && OQ.get ? create(V.dev, &ci, NULL, &OQ.pool) : VK_ERROR_FEATURE_NOT_PRESENT;
     if (r) { OQ.pool = VK_NULL_HANDLE; VRED("occlusion queries: no query pool (%d): every samples-passed report writes 1", r); return 0; }
@@ -1922,6 +1924,17 @@ static void dlss_eval(const p_dlss *o) {
         }
     }
     int sx = o->base[DLSS_COLOR][0], sy = o->base[DLSS_COLOR][1], dx = o->base[DLSS_OUTPUT][0], dy = o->base[DLSS_OUTPUT][1];
+    // DM_ER_DLSS_FULL_RECT=1 (from PR #14, bebeecf0; off by default, see vka.h): the input is the top-left viewport the frame's draws rendered into the colour target,
+    // else the depth target's, else what DM_VK_DLSS_IN_PCT or the game gave. For the game's dynamic scale, where no fixed share holds
+    if (vka_er_full_rect() && sx == 0 && sy == 0) {
+        uint64_t vka_frame(void), cf = vka_frame();
+        vka_img *z = o->tex[DLSS_DEPTH] ? vka_tex_get(o->tex[DLSS_DEPTH], g_cb) : NULL;
+        int rw = iw, rh = ih; const char *how = "no viewport this frame: DM_VK_DLSS_IN_PCT or declared";
+        if (s->vp_frame == cf && s->vp_w && s->vp_h && s->vp_w <= s->w && s->vp_h <= s->h) rw = (int)s->vp_w, rh = (int)s->vp_h, how = "colour viewport";
+        else if (z && z->vp_frame == cf && z->vp_w && z->vp_h && z->vp_w <= s->w && z->vp_h <= s->h) rw = (int)z->vp_w, rh = (int)z->vp_h, how = "depth viewport";
+        static int lw, lh, ln; if ((rw != lw || rh != lh) && ln < 32) { lw = rw; lh = rh; ln++; VLOG("DLSS stand-in: input %dx%d (%s, DM_ER_DLSS_FULL_RECT; declared %dx%d, colour %ux%u) -> %dx%d", rw, rh, how, o->iw, o->ih, s->w, s->h, ow, oh); }
+        iw = rw; ih = rh;
+    }
     if (sx < 0 || sy < 0 || dx < 0 || dy < 0 || sx + iw > (int)s->w || sy + ih > (int)s->h || dx + ow > (int)d->w || dy + oh > (int)d->h) {
         VRED_ONCE("DLSS stand-in: rectangles past the textures (input %d,%d %dx%d of %ux%u, output %d,%d %dx%d of %ux%u): clamped", sx, sy, iw, ih, s->w, s->h, dx, dy, ow, oh, d->w, d->h);
         if (sx < 0) sx = 0;

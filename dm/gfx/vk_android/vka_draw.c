@@ -261,7 +261,7 @@ VkDescriptorSet vka_set_alloc(VkDescriptorSetLayout l) {
 static struct {
     int on, classic; VkRect2D area; uint32_t full_w, full_h, layers, samples; int area_cut, half;   // half: over a half-size shadow map alone (vka_img.half); classic: begun as a VkRenderPass (DM_VK_CLASSIC_RP); area_cut: area narrowed by DM_VK_RP_AREA
     uint32_t ncolor; VkFormat cf[8]; uint8_t ckind[8]; VkFormat df, sf;
-    vka_img *cim[8]; uint32_t clv[8], cl0[8]; int nci;   // the colour attachments (DM_VK_NANSCAN)
+    vka_img *cim[8], *dim; uint32_t clv[8], cl0[8]; int nci;   // the colour attachments (DM_VK_NANSCAN) and the depth one (DM_ER_DLSS_FULL_RECT)
     p_set_rt rt; int has_rt;                             // the targets it was opened for: a later SET_RT of the same targets keeps it open
     uint64_t serial[9];
     uint32_t cnl[8], dnl; VkExtent2D cext[8], dext;      // each attachment's layers and level size (clears in the pass must cover what they would outside it)
@@ -749,7 +749,7 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
             VkImageView v = lv < im->levels && nl ? vka_view(im, im->f.vk, nl > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D, im->aspect, lv, 1, l0, nl, NULL) : VK_NULL_HANDLE;
             if (v) {
                 da = (VkRenderingAttachmentInfo){VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = v, .imageLayout = VK_IMAGE_LAYOUT_GENERAL, .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD, .storeOp = VK_ATTACHMENT_STORE_OP_STORE};
-                if (im->aspect & VK_IMAGE_ASPECT_DEPTH_BIT) { dp = &da; R.df = im->f.vk; }
+                if (im->aspect & VK_IMAGE_ASPECT_DEPTH_BIT) { dp = &da; R.df = im->f.vk; R.dim = im; }
                 if (im->aspect & VK_IMAGE_ASPECT_STENCIL_BIT) { sp = &da; R.sf = im->f.vk; }
                 samples = im->samples; fb_im[nfb] = im; fb_lv[nfb++] = lv; s_im[8] = im; s_lv[8] = lv; s_nl[8] = nl;
                 uint32_t lw = im->w >> lv ? im->w >> lv : 1, lh = im->h >> lv ? im->h >> lv : 1;
@@ -3370,6 +3370,29 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     { int xs = VKA_ENV("DM_VK_XP_SCISSOR", 0);   // experiment (wrong picture): every draw's scissor cut to xs x xs pixels, to split a pass's GPU time into per-pixel and per-draw work
       if (xs > 0) { if (scr.extent.width > (uint32_t)xs) scr.extent.width = (uint32_t)xs; if (scr.extent.height > (uint32_t)xs) scr.extent.height = (uint32_t)xs; } }
     DY_SET(sc, scr, vk.vkCmdSetScissor(g_cb, 0, 1, &scr));
+    // DM_ER_DLSS_FULL_RECT (from PR #14, bebeecf0): the largest top-left viewport the frame's draws render into each colour and depth target smaller than the target, so the
+    // DLSS stand-in reads the rectangle the game drew (its dynamic or fixed scale of the targets), not the size it declares (vka_exec.c dlss_eval). Full-target draws (clears,
+    // the UI) are not counted
+    if (vka_er_full_rect() && !d->rast_discard && (R.nci > 0 || R.dim)) {
+        float rx0 = vp.width >= 0 ? vp.x : vp.x + vp.width, ry0 = vp.height >= 0 ? vp.y : vp.y + vp.height;
+        float rx1 = rx0 + fabsf(vp.width), ry1 = ry0 + fabsf(vp.height);
+        uint32_t sx1 = (uint32_t)(scr.offset.x + (int32_t)scr.extent.width), sy1 = (uint32_t)(scr.offset.y + (int32_t)scr.extent.height);
+        uint32_t rw = rx1 > 0 ? (uint32_t)(rx1 + 0.5f) : 0, rh = ry1 > 0 ? (uint32_t)(ry1 + 0.5f) : 0;
+        if (rw > sx1) rw = sx1;
+        if (rh > sy1) rh = sy1;
+        if (rx0 < 2.0f && ry0 < 2.0f && rw >= 256 && rh >= 144) {
+            uint64_t vka_frame(void), cf = vka_frame();
+            vka_img *t[9]; int nt = 0;
+            for (int i = 0; i < R.nci; i++) t[nt++] = R.cim[i];
+            if (R.dim) t[nt++] = R.dim;
+            for (int i = 0; i < nt; i++) {
+                vka_img *ci = t[i];
+                if (!ci || (rw >= ci->w && rh >= ci->h)) continue;
+                if (ci->vp_frame != cf) { ci->vp_frame = cf; ci->vp_w = rw; ci->vp_h = rh; }
+                else { if (rw > ci->vp_w) ci->vp_w = rw; if (rh > ci->vp_h) ci->vp_h = rh; }
+            }
+        }
+    }
     // Rasterizer and depth / stencil
     DY_SET1(cull, (uint32_t)(d->poly.cull == NVN_FACE_FRONT ? VK_CULL_MODE_FRONT_BIT : d->poly.cull == NVN_FACE_BACK ? VK_CULL_MODE_BACK_BIT : d->poly.cull == NVN_FACE_FRONT_AND_BACK ? VK_CULL_MODE_FRONT_AND_BACK : VK_CULL_MODE_NONE), vk.vkCmdSetCullMode(g_cb, DY.cull));
     DY_SET1(ff, (uint32_t)((d->poly.front == NVN_FRONT_FACE_CCW) != vka_queue_origin_ll() ? VK_FRONT_FACE_COUNTER_CLOCKWISE : VK_FRONT_FACE_CLOCKWISE), vk.vkCmdSetFrontFace(g_cb, DY.ff));   // as nvn_mtl.m's winding

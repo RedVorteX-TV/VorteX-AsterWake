@@ -71,6 +71,10 @@ static inline double vka_env_c(vka_envc *c, const char *key, double def) {
 }
 #define VKA_ENVF(key, def) ({ static vka_envc c_; vka_env_c(&c_, key, def); })
 #define VKA_ENV(key, def) ((int)VKA_ENVF(key, def))
+// DM_ER_DLSS_FULL_RECT=1 (Elden Ring, PR #14): the DLSS stand-in's input is the viewport the frame drew into (vka_img vp_*). Off by default: on the Odin 3 at
+// DM_ER_OUTPUT=720 it alternated between 960x540 (the scene) and 1280x720 (a later draw into the same target) from frame to frame, while DM_VK_DLSS_IN_PCT, which
+// elden_resolution sets for a fixed scene scale, gave 960x540 every frame (PR14-RESULTADOS.md)
+static inline int vka_er_full_rect(void) { return VKA_ENV("DM_ER_DLSS_FULL_RECT", 0); }
 // Candidate full-size pictures and half-width chroma planes. The address identifies a codec read or pool.
 static inline int vka_picture_trace(uint32_t width) {
     int w = VKA_ENV("DM_CODEC_PICTURE_TRACE", 0);
@@ -343,6 +347,7 @@ typedef struct vka_img {
     int is_video;
     uint64_t last_frame;
     uint64_t wr_frame, wr_prev;   // the frame of its last GPU write, and the frame of the write before that frame (vka_img_written): vka_draw.c pass_redrawn
+    uint64_t vp_frame; uint32_t vp_w, vp_h;   // DM_ER_DLSS_FULL_RECT (PR #14): on frame vp_frame, the largest top-left viewport a draw rendered into this target (vka_draw.c draw_body)
     uint32_t wr_run;         // the frames in a row (at most VKTL_KEEP_FRAMES apart) with a GPU write, up to wr_frame: a target the game draws all the time (vktl_load_gpu)
     uint64_t pool_frame;     // the last prune that found a live texture pool slot naming it (vka_tex_prune_locked): shaders may read it through the pool, so it is in use
     uint64_t last_fence;

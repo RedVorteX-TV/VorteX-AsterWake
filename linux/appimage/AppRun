@@ -428,6 +428,17 @@ if [ -n "${NX_DRS:-}" ] && gt drs_ctl; then [ "$NX_DRS" -ge 100 ] 2>/dev/null &&
 if [ "${NX_VELA_FG:-0}" = 1 ]; then
   vl=; for f in "$HOME/.local/share/vulkan/implicit_layer.d/VkLayer_VELA_npu_30_fg.json" "$HOME/.local/share/vulkan/implicit_layer.d/VkLayer_VELA_npufg.json" \
                 /usr/share/vulkan/implicit_layer.d/VkLayer_VELA_npufg.json /etc/vulkan/implicit_layer.d/VkLayer_VELA_npufg.json; do [ -f "$f" ] && { vl=$f; break; }; done
+  # Vela's Decky plugin removes its FG manifest from ~/.local/share whenever no Steam game has FG on in the plugin, although the layer itself stays
+  # in the plugin's assets: then write our own manifest (absolute library path) in the game's data folder
+  if [ -z "$vl" ]; then
+    for so in "$HOME"/homebrew/plugins/*/assets/npu/libVkLayer_VELA_npufg.so; do
+      [ -f "$so" ] && [ -f "${so%/*}/VkLayer_VELA_npufg.json" ] || continue
+      md="$DATA/vulkan/implicit_layer.d"; mkdir -p "$md" 2>/dev/null
+      sed "s#\"library_path\": *\"[^\"]*\"#\"library_path\": \"$so\"#" "${so%/*}/VkLayer_VELA_npufg.json" > "$md/VkLayer_VELA_npufg.json" 2>/dev/null \
+        && vl="$md/VkLayer_VELA_npufg.json" && note "Vela FrameGen: the plugin's manifest is not installed, using the layer in $so"
+      break
+    done
+  fi
   if [ -n "$vl" ]; then
     export VELA_NPUFG=1 VELA_NPUFG_GAMEMV=1 DM_VK_VELAFG=1 DM_LSFG=0 DM_ZEROFG=0 NX_FRAMEGEN=0
     # the host runs with HOME (and XDG_DATA_HOME) in the game's own folder, where the Vulkan loader would never find a layer of the real ~/.local/share

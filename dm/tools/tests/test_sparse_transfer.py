@@ -31,8 +31,9 @@ static uint64_t nvn_sparse_gen(void) { return vp; }
 typedef uint64_t VkBuffer, VkDeviceSize;
 #define VLOG(...) ((void)0)
 static uint64_t pages[4] = {4, 6, 8, 10};
-static int placed[12];
+static int placed[12], placements;
 static void mtl_pool_need(const void *p, uint64_t n, const char *why) {
+    placements++;
     unsigned page = (uintptr_t)p / 4096;
     if (page >= 4 && page < 12) placed[page] = 1;
 }
@@ -62,6 +63,12 @@ int main(void) {
     assert(vka_addr_run_need(4092, 32, &b, &o, "src") == 4 && b == 9 && o == 2044);
     assert(vka_addr_run_need(4096, 28, &b, &o, "src") == 28 && b == 12 && o == 0);
     assert(vka_addr_run_need(2044, 16, &b, &o, "dst") == 4);
+    placements = 0;
+    assert(vka_gpu_addr_run(128, 1920, &b, &o) == 1920 && b == 8 && o == 128);
+    assert(placements == 0);
+    // Both halves are resident but the two buffers may need a join.
+    assert(vka_gpu_addr_run(128, 3968, &b, &o) == 1920 && b == 8 && o == 128);
+    assert(placements == 1);
     assert(!mdi_ranges(4092, 8192, 1, 16, 16, &b, &o, &c, &p));
     assert(mdi_ranges(4096, 8192, 2, 16, 16, &b, &o, &c, &p) && b == 12 && c == 16);
     walks = 0;

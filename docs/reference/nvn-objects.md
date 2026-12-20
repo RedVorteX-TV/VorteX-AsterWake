@@ -126,6 +126,7 @@ A game may tell NVN objects apart by their bytes, without an NVN call. A host re
 - **Cause:** Android keeps NVN's sparse mapping in its page table. A draw's virtual buffer address has no Vulkan allocation of its own, even when its physical backing can be placed and bound.
 - **Fix:** general, `vka_mem.c` `vka_gpu_addr_run` / `vka_gpu_addr` with `hle_nvn.c` `nvn_sparse_run`: vertex, index and storage-buffer bindings that find no placed segment at the address resolve a contiguous physical run through the NVN page table, place it (`mtl_pool_need`) and bind its Vulkan buffer at the physical offset. A hole or a discontinuity ends the run. Buffer transfers repeat the lookup at each boundary, advancing by the shorter run for copies. Indirect records and buffer/image spans require a contiguous range. CPU reads keep their existing address checks.
 - **Found on:** [EA SPORTS FC 27](../../dm/games/0100C49025D3E000/README.md#found-on-this-game), update 1.8d.6523 on an AYN Thor with Turnip R5 (Peanuts Native).
+- **Android replay:** A continuous physical range can span multiple placed buffers. Skip placement when one buffer covers the mapping. A split range still goes through placement so the host can queue a join even when both halves are resident.
 
 ### A finalized sparse pool read through a registered texture
 

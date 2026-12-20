@@ -1605,7 +1605,15 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
         if (!vka_scratch(wb * rows * (size_t)nz, al * 16, &s)) return;
         for (int z = 0; z < nz; z++) for (size_t y = 0; y < rows; y++) memcpy(s.ptr + (z * rows + y) * wb, k->data + z * ki + y * kr, wb);
         b = s.buf; o = s.off; row = wb; img = wb * rows;
-    } else if (!vka_addr(c->src, span, &b, &o, NULL)) { static _Atomic int nr; if (atomic_fetch_add(&nr, 1) < 8) VRED("%s at %#llx (%llu bytes) is not in placed guest RAM", to_tex ? "buffer → texture copy source" : "texture → buffer copy destination", (unsigned long long)c->src, (unsigned long long)span); return; }
+    } else {
+        const char *why = to_tex ? "a buffer → texture copy's source" : "a texture → buffer copy's destination";
+        if (!span || vka_addr_run_need(c->src, span, &b, &o, why) != span) {
+            static _Atomic int nr;
+            if (atomic_fetch_add(&nr, 1) < 8)
+                VRED("%s at %#llx (%llu bytes) is not in placed guest RAM", why, (unsigned long long)c->src, (unsigned long long)span);
+            return;
+        }
+    }
     int bounce = o % al != 0 || (img % row) != 0;   // Vulkan wants block-aligned offsets and layers a whole number of rows apart
     if (bounce) {
         size_t wb = (size_t)((c->r.width + f->bw - 1) / f->bw) * f->bpb;
@@ -2122,7 +2130,7 @@ static void mdx_copy(const uint64_t *inds, int n) {
     vka_barrier(g_cb);   // after what wrote the records
     for (int k = 0; k < n; k++) {
         VkBuffer b; VkDeviceSize o; VkDeviceSize d = s.off + 16 * (VkDeviceSize)k;
-        if (!vka_addr(inds[k], 8, &b, &o, NULL) || (o & 3)) continue;   // (the draw skips it, logged there)
+        if (!vka_gpu_addr(inds[k], 8, &b, &o) || (o & 3)) continue;   // (the draw skips it, logged there)
         VkBufferCopy c = {o, d, 4}; vk.vkCmdCopyBuffer(g_cb, b, s.buf, 1, &c);
         vk.vkCmdFillBuffer(g_cb, s.buf, d + 4, 8, 1);
         g_mdx[g_mdx_n].ind = inds[k]; g_mdx[g_mdx_n].buf = s.buf; g_mdx[g_mdx_n++].off = d; g_mdx_copies++;
@@ -2150,7 +2158,7 @@ static void mdx_before_draw(const uint8_t *p, const p_draw *d) {
     if (ind_mesh && mdx_find(d->ind) < 0) { vka_rp_end(); g_mdx_splits++; mdx_scan(p); }
 }
 int vka_mdx_args(uint64_t ind, VkBuffer *b, VkDeviceSize *o) {
-    if (!mdx_on()) return vka_addr(ind, 12, b, o, NULL) && !(*o & 3);
+    if (!mdx_on()) return vka_gpu_addr(ind, 12, b, o) && !(*o & 3);
     int i = mdx_find(ind); if (i < 0) return 0;
     *b = g_mdx[i].buf; *o = g_mdx[i].off; return 1;
 }
@@ -2224,7 +2232,7 @@ static void qdx_convert(const uint64_t *inds, int n) {
     uint64_t vi[256]; VkDeviceSize vo[256]; int nv = 0;
     for (int k = 0; k < n && k < 256; k++) {
         VkBuffer b; VkDeviceSize o;
-        if (!vka_addr(inds[k], 16, &b, &o, NULL) || (o & 3)) continue;
+        if (!vka_gpu_addr(inds[k], 16, &b, &o) || (o & 3)) continue;
         VkDeviceSize d = s.off + (VkDeviceSize)k * stride;
         VkBufferCopy c = {o, d, 16}; vk.vkCmdCopyBuffer(g_cb, b, s.buf, 1, &c);
         vi[nv] = inds[k]; vo[nv++] = d;

@@ -1,0 +1,68 @@
+"""Run Android replay's range decisions against synthetic page and Vulkan segment boundaries."""
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+VK = Path(__file__).resolve().parents[2] / 'gfx/vk_android'
+
+
+def function(file, signature):
+    source = (VK / file).read_text()
+    start = source.index(signature)
+    return source[start:source.index('\n}', start) + 2] + '\n'
+
+
+@unittest.skipUnless(shutil.which('cc'), 'needs a C compiler')
+class Transfers(unittest.TestCase):
+    def test_runs(self):
+        source = """
+#include <stdint.h>
+#include <stdatomic.h>
+#include <assert.h>
+typedef uint64_t VkBuffer, VkDeviceSize;
+#define VLOG(...) ((void)0)
+static uint64_t pages[4] = {4, 6, 8, 10};
+static int placed[12];
+static void mtl_pool_need(const void *p, uint64_t n, const char *why) {
+    unsigned page = (uintptr_t)p / 4096;
+    if (page >= 4 && page < 12) placed[page] = 1;
+}
+static uint64_t nvn_sparse_run(uint64_t a, uint64_t n, uint64_t *p) {
+    unsigned page = a / 4096;
+    if (page >= 4 || !pages[page]) return 0;
+    *p = pages[page] * 4096 + a % 4096;
+    uint64_t left = 4096 - a % 4096;
+    return n < left ? n : left;
+}
+static uint64_t vka_addr_run(uint64_t a, uint64_t n, VkBuffer *b, VkDeviceSize *o) {
+    if (a >= 12*4096 || !placed[a/4096]) return 0;
+    *b = a / 2048;
+    *o = a % 2048;
+    return n < 2048 - *o ? n : 2048 - *o;
+}
+"""
+        for sig in ('uint64_t vka_gpu_addr_run(', 'int vka_gpu_addr(', 'uint64_t vka_addr_run_need('):
+            source += function('vka_mem.c', sig)
+        source += function('vka_draw.c', 'static int mdi_ranges(')
+        source += """
+int main(void) {
+    VkBuffer b, c;
+    VkDeviceSize o, p;
+    assert(vka_addr_run_need(4092, 32, &b, &o, "src") == 4 && b == 9 && o == 2044);
+    assert(vka_addr_run_need(4096, 28, &b, &o, "src") == 28 && b == 12 && o == 0);
+    assert(vka_addr_run_need(2044, 16, &b, &o, "dst") == 4);
+    assert(!mdi_ranges(4092, 8192, 1, 16, 16, &b, &o, &c, &p));
+    assert(mdi_ranges(4096, 8192, 2, 16, 16, &b, &o, &c, &p) && b == 12 && c == 16);
+    pages[1] = 7;
+    assert(vka_addr_run_need(4096, 16, &b, &o, "remap") == 16 && b == 14);
+    pages[1] = 0;
+    assert(!vka_addr_run_need(4096, 16, &b, &o, "hole"));
+    assert(vka_addr_run_need(11*4096, 16, &b, &o, "lazy") == 16 && b == 22);
+}
+"""
+        with tempfile.TemporaryDirectory() as d:
+            exe = Path(d) / 'transfer'
+            subprocess.run(['cc', '-std=c11', '-x', 'c', '-', '-o', exe], input=source, text=True, check=True)
+            subprocess.run([exe], check=True)

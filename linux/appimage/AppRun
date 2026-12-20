@@ -150,7 +150,7 @@ find_nup() {
 tilde() { case "$1" in "$HOME"/*) echo "~${1#$HOME}";; *) echo "$1";; esac; }
 # Prepare a game: its pack made here from its .nup, with the packer the Android app runs (scripts/pack_android.py, through linux/tools/linux-pack.sh) at the
 # source this AppImage was built from (usr/share/asterwake/source: commit and repository). The tools go to ~/.local/share/asterwake/packer once per AppImage
-# version (the source, ~130 MB) and once for all (Python packages, the .NET 10 runtime); the pack to ~/Games/Asterwake/packs/<ID>, replacing an older one
+# version (the pack tools: ~20 MB from the release, else the source without the Switch 1 profiles) and once for all (Python packages, the .NET 10 runtime); the pack to ~/Games/Asterwake/packs/<ID>, replacing an older one
 # when the new one is done. The device is kept awake meanwhile (kde-inhibit or systemd-inhibit); no game may run (both would not fit in memory)
 prepare() {
   Z() { zenity --title="Prepare a game" --width=520 "$@" 2>/dev/null; }
@@ -166,23 +166,19 @@ prepare() {
   [ -f "$SRCF" ] || { Z --error --text="This AppImage does not say which source it was built from: it cannot prepare games."; return; }
   c=$(awk '$1=="commit"{print $2}' "$SRCF"); u=$(awk '$1=="url"{print $2}' "$SRCF")
   PE="${XDG_DATA_HOME:-$HOME/.local/share}/asterwake/packer"; SRC="$PE/src-$(echo "$c" | cut -c1-12)"
+  PS="$APPDIR/usr/share/asterwake/pack-src.sh"   # (linux/tools/pack-src.sh: the pack tools without the game profiles, then this game's profile)
   if [ ! -x "$SRC/linux/tools/linux-pack.sh" ] || [ ! -x "$PE/venv/bin/python" ] || [ ! -x "$PE/dotnet/dotnet" ]; then
-    Z --question --ok-label=Download --text="Preparing needs the pack tools of this AppImage's version, once:\n- the source (about 130 MB)\n- Python packages and the .NET 10 runtime (first time only)\nThis takes about 10 minutes. Download them now?" || return
+    Z --question --ok-label=Download --text="Preparing needs the pack tools of this AppImage's version, once:\n- the packer (about 20 MB; 130 MB when the release has no separate tools)\n- Python packages and the .NET 10 runtime (first time only)\nThis takes about 10 minutes. Download them now?" || return
     mkdir -p "$PE"
-    ( set -e
-      echo "# Downloading the source..."; rm -rf "$SRC.part"; mkdir -p "$SRC.part"
-      curl -fsSL --retry 3 "$u/archive/$c.tar.gz" | tar -xz -C "$SRC.part" --strip-components=1
-      echo "# Setting up Python and .NET (several minutes)..."
-      NX_PACK_ENV="$PE" "$SRC.part/linux/tools/linux-pack.sh" setup >"$PE/setup.log" 2>&1
-      rm -rf "$SRC"; mv "$SRC.part" "$SRC"
-      for o in "$PE"/src-*; do [ "$o" = "$SRC" ] || rm -rf "$o"; done
-      echo 100 ) | Z --progress --pulsate --auto-close --no-cancel --text="Getting the pack tools..."
+    ( echo "# Downloading the pack tools..."; NX_PACK_ENV="$PE" sh "$PS" tools >"$PE/setup.log" 2>&1; echo 100 ) |
+      Z --progress --pulsate --auto-close --no-cancel --text="Getting the pack tools..."
     [ -x "$SRC/linux/tools/linux-pack.sh" ] && [ -x "$PE/venv/bin/python" ] && [ -x "$PE/dotnet/dotnet" ] ||
       { Z --error --text="Getting the pack tools failed. Details: $PE/setup.log"; return; }
   fi
+  GD=$(NX_PACK_ENV="$PE" sh "$PS" profile "$i" 2>>"$PE/setup.log") || { Z --error --text="Getting the game profile of $i failed. Details: $PE/setup.log"; return; }
   OUT="$HOME/Games/Asterwake/packs/$i"; LOGF="$PE/prepare-$i.log"; mkdir -p "$(dirname "$OUT")"; rm -rf "$OUT.new" "$LOGF.rc"
   inh=; if command -v kde-inhibit >/dev/null; then inh="kde-inhibit --power --screenSaver"; elif command -v systemd-inhibit >/dev/null; then inh="systemd-inhibit --what=idle:sleep --why=Asterwake"; fi
-  setsid sh -c "NX_PACK_ENV='$PE' $inh '$SRC/linux/tools/linux-pack.sh' \"\$0\" -j 4 -J 6 --made-by 'AppImage $c' --out '$OUT.new' >'$LOGF' 2>&1; echo \$? >'$LOGF.rc'" "$f" &
+  setsid sh -c "DM_GAMES_DIR='${GD%/*}' NX_PACK_ENV='$PE' $inh '$SRC/linux/tools/linux-pack.sh' \"\$0\" -j 4 -J 6 --made-by 'AppImage $c' --out '$OUT.new' >'$LOGF' 2>&1; echo \$? >'$LOGF.rc'" "$f" &
   pk=$!
   # the packer's progress as zenity's: "progress N M translate" lines are the shaders (most of the time), the rest are steps
   tail -n +1 -F --pid=$pk "$LOGF" 2>/dev/null | awk '

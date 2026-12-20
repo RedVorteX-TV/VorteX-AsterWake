@@ -357,7 +357,9 @@ def first_settings(pack, dev=None):
 def state(i, e, chain=None):
     """What a game needs next: ('run' | 'nohost' | 'nonup' | 'prepare' | 'again', text)"""
     chain = SRC.get('chain') if chain is None else chain
-    if i not in hosts(): return 'nohost', 'This Asterwake cannot run this game yet'
+    if i not in hosts():
+        if switch1(i): return 'nohost', 'A Switch 1 game: Asterwake runs Switch 2 games. For Switch 1, Peanuts Native is recommended'
+        return 'nohost', 'This Asterwake cannot run this game yet'
     if not e.get('nup'): return 'nonup', 'Game file not found'
     if not e.get('pack'): return 'prepare', 'Needs preparing (once)'
     if chain and e.get('chain') and e['chain'] != chain and not kept_library(i, e, chain):
@@ -421,21 +423,45 @@ def last_log(i):
     logs = sorted(glob.glob(os.path.join(data_dir(i), 'logs', '*.log')))
     return logs[-1] if logs else None
 
-def prepare_scripts(nup, out):
-    """(the script that downloads the pack tools, or None when they are here; the script that prepares the game into <out>.new; the source folder)"""
+PACKSRC = os.path.join(APPDIR, 'usr/share/asterwake/pack-src.sh')   # (linux/tools/pack-src.sh: the pack tools, then the one profile a Prepare needs)
+
+def tools_ready():
     src = os.path.join(PE, 'src-' + SRC['commit'][:12])
-    need = not (os.access(os.path.join(src, 'linux/tools/linux-pack.sh'), os.X_OK) and os.access(os.path.join(PE, 'venv/bin/python'), os.X_OK)
-                and os.access(os.path.join(PE, 'dotnet/dotnet'), os.X_OK))
-    u, c, part = SRC.get('url'), SRC['commit'], src + '.part'
-    # (curl gives up on a dead connection: 30 s to connect, under 1 KB/s for 90 s; the stage lines are the window's step text and the log's first lines)
-    tools = (f'set -e; rm -rf "{part}"; mkdir -p "{part}"; echo "stage: Downloading the Asterwake source (about 130 MB)…"; '
-             f'curl -fsSL --retry 3 --connect-timeout 30 --speed-limit 1024 --speed-time 90 "{u}/archive/{c}.tar.gz" | tar -xz -C "{part}" --strip-components=1 '
-             f'|| {{ echo "[RED] downloading {u}/archive/{c}.tar.gz failed (no network, or GitHub did not answer)"; exit 1; }}; '
-             f'echo "stage: Python packages and the .NET 10 runtime (several minutes)…"; '
-             f'NX_PACK_ENV="{PE}" "{part}/linux/tools/linux-pack.sh" setup; rm -rf "{src}"; mv "{part}" "{src}"; '
-             f'for o in "{PE}"/src-*; do [ "$o" = "{src}" ] || rm -rf "$o"; done') if need else None
-    pack = f'NX_PACK_ENV="{PE}" exec "{src}/linux/tools/linux-pack.sh" {shq(nup)} -j 4 -J 6 --made-by "AppImage {SRC["commit"]}" --out "{out}.new"'
+    return (os.access(os.path.join(src, 'linux/tools/linux-pack.sh'), os.X_OK) and os.access(os.path.join(PE, 'venv/bin/python'), os.X_OK)
+            and os.access(os.path.join(PE, 'dotnet/dotnet'), os.X_OK))
+
+def prepare_scripts(nup, out):
+    """(the script that downloads the pack tools, or None when they are here; the script that prepares the game into <out>.new; the source folder).
+    The tools come without the game profiles (the release's pack-tools asset, else GitHub's archive without the Switch 1 profiles); the pack step first
+    makes sure the profile of this game is here (pack-src.sh profile: in the source, or downloaded into <packer>/profiles) and hands its folder to the packer"""
+    src = os.path.join(PE, 'src-' + SRC['commit'][:12])
+    tools = f'exec sh {shq(PACKSRC)} tools' if not tools_ready() else None
+    i = nup_title_id(nup) or ''
+    pack = (f'd=$(sh {shq(PACKSRC)} profile {i}) || exit 1; DM_GAMES_DIR="${{d%/*}}" NX_PACK_ENV="{PE}" exec "{src}/linux/tools/linux-pack.sh" {shq(nup)} '
+            f'-j 4 -J 6 --made-by "AppImage {SRC["commit"]}" --out "{out}.new"')
     return tools, pack, src
+
+# ---- game profiles (the launcher's Game profiles page): the release's profiles.tsv for this version and the ones downloaded into <packer>/profiles
+PROFILES = os.path.join(PE, 'profiles')
+def profile_list():
+    """[{id, name, switch, bytes, readiness, here}] from the release's profiles.tsv (pack-src.sh list; downloaded once per version), or None when this
+    version's release has none (then Prepare downloads the whole source, Switch 2 profiles included)"""
+    try: path = subprocess.run(['sh', PACKSRC, 'list'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=60, env=step_env()).stdout.strip()
+    except (OSError, subprocess.SubprocessError): return None
+    if not path or not os.path.isfile(path): return None
+    out = []
+    for l in open(path, encoding='utf-8', errors='replace'):
+        c = l.rstrip('\n').split('\t')
+        if l.startswith('#') or len(c) < 7 or not re.fullmatch(r'[0-9A-F]{16}', c[0]): continue
+        here = os.path.isfile(os.path.join(PROFILES, c[0], 'game.tsv')) or os.path.isfile(os.path.join(PE, 'src-' + SRC['commit'][:12], 'dm/games', c[0], 'game.tsv'))
+        out.append({'id': c[0], 'name': c[1], 'switch': c[2], 'bytes': int(c[3]) if c[3].isdigit() else 0, 'readiness': c[4], 'here': here})
+    return out
+
+def profile_script(i, remove=False):
+    """the script that downloads (or deletes) one game profile"""
+    return f'exec sh {shq(PACKSRC)} {"remove" if remove else "profile"} {i}' + ('' if remove else ' >/dev/null')
+
+def switch1(i): return (i or '').upper().startswith('0100')
 
 
 # ---- launcher.log (AppRun's own log): what the window did, since a menu entry or Steam shows none of its output

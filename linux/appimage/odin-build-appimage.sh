@@ -120,7 +120,7 @@ printf 'release %s\nupdates %s\n' "${REL:-dev}" "${NX_UPDATE_REPO-RedVorteX-TV/V
 # the checkout and toolbox this image is built from, for the launcher's "Update Asterwake..." (AppRun update): a local path, written at build time only
 printf 'repo %s\ntoolbox %s\n' "$ROOT" "${NX_TOOLBOX:-asterwake}" > "$APPDIR/usr/share/asterwake/build-source"
 cp "$ROOT/dm/gfx/vk_android/vka_known_transitions.tsv" "$APPDIR/usr/share/asterwake/known_transitions.tsv"
-cp "$HERE/launcher.py" "$HERE/launcher_core.py" "$HERE/launcher_gtk.py" "$HERE/steam_shortcut.py" "$APPDIR/usr/share/asterwake/"
+cp "$HERE/launcher.py" "$HERE/launcher_core.py" "$HERE/launcher_gtk.py" "$HERE/steam_shortcut.py" "$ROOT/linux/tools/pack-src.sh" "$APPDIR/usr/share/asterwake/"
 # the profiles of the games this AppImage runs (the launcher's options and recommended settings follow the host's build, not the pack's older copy)
 P="$APPDIR/usr/share/asterwake/profiles"; rm -rf "$P"; mkdir -p "$P"
 for h in "$APPDIR"/usr/bin/nxhost_*; do i=${h##*/nxhost_}; [ -f "$ROOT/dm/games/$i/game.tsv" ] && cp "$ROOT/dm/games/$i/game.tsv" "$P/$i.tsv"; done

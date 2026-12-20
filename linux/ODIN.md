@@ -36,8 +36,15 @@ name, so menu entries and Steam shortcuts keep working after an update.
 
 Open it from the desktop or from its Steam shortcut `Asterwake` (`launcher_gtk.py`: GTK 4 and libadwaita are on the image; a controller drives it in Game Mode):
 
-- **Prepare a game**: pick the `.nup` (any folder, also an SD card). The first time it downloads the source of its version
-  and the pack tools into `~/.local/share/asterwake/packer`; the pack goes to `~/Games/Asterwake/packs/<title ID>` (a link
+- **Prepare a game**: pick the `.nup` (any folder, also an SD card). The first time it downloads the pack tools of its version
+  into `~/.local/share/asterwake/packer` (`linux/tools/pack-src.sh`, shipped in the image): the release's
+  `asterwake-pack-tools-<commit>.tar.gz` (18 MB, 72 MB on disk: the source without any game profile and without the docs'
+  pictures), else GitHub's archive of the commit without the Switch 1 profiles (138 MB, 207 MB on disk; before 2026-12-20 it
+  kept everything: 549 MB). Then only the profile of the game being prepared (`asterwake-profile-<ID>.tar.gz`, 0.5-2 MB, checked
+  against the release's `profiles.tsv`) into `packer/profiles/<ID>`, handed to the packer through `DM_GAMES_DIR`. The
+  profiles stay in the repository: Update Asterwake... merges upstream, which keeps changing them. **Game profiles** (top of
+  the window) lists the release's profiles: download others ahead (to prepare without network) or delete them; Switch 1 ones
+  are behind a switch (this image runs no Switch 1 game: Peanuts Native does; such a game's card says so). The pack goes to `~/Games/Asterwake/packs/<title ID>` (a link
   to an SD card folder keeps it off the internal storage). The shader build runs on one core (no `linux-pack.sh lib` here):
   Ocarina of Time took 1 h 15 min, 42,848 shaders. It remembers the `.nup` it prepared, so Play finds it.
 - **Play**: the first start of a game compiles its pipeline list before the game goes on (a black window: Ocarina of Time,
@@ -50,7 +57,9 @@ Open it from the desktop or from its Steam shortcut `Asterwake` (`launcher_gtk.p
   downloads the release's AppImage beside this one, checks its size, its sha256 (from GitHub) and that it is an ELF file, puts it
   in place and offers to restart. Games, packs, saves and settings are kept. Log: `~/.local/share/asterwake/packer/update.log`;
   `NX_UPDATE_CHECK=0` turns the check off. Making a release: bump `RELEASE`, build, and attach `Asterwake-aarch64.AppImage` to a
-  release tagged `Asterwake-<release>`.
+  release tagged `Asterwake-<release>`, together with every file `linux/tools/release-assets.sh <folder>` writes from the same
+  commit (the pack tools, one archive per profile, `profiles.tsv`; ~160 files, 93 MB). A release without them still prepares,
+  from the whole archive.
 - **GPU always at full speed** (Settings › Memory and device, `NX_GPU_MAX=1`; off by default): while the game runs the GPU
   stays at its top clock (1100 MHz on the Odin 3) through `armada-powerd`'s manual GPU clock (`org.armada.Power`, SteamOS
   Manager's `GpuPerformanceLevel1`; no root). Its `simple_ondemand` governor had dropped the GPU from 1100 to 160-342 MHz

@@ -177,6 +177,7 @@ class App(Adw.Application):
         self.marked = None; self.win.connect('notify::focus-widget', lambda *_: self.mark_focus())
         self.pad = Pad(self.on_pad)
         GLib.idle_add(self.focus_first)
+        if os.environ.get('NX_LAUNCHER_OPEN') == 'profiles': GLib.timeout_add(500, lambda: (self.guard(self.open_profiles), False)[1])   # (tests)
         threading.Thread(target=lambda: (lambda u: GLib.idle_add(self.update_found, u) if u else None)(check_update()), daemon=True).start()
         # On an Adreno 830 the white-screen fix is on by default: offered at the first start while its helper is missing (once; the button stays)
         asked = os.path.join(CONF, '.gpumem-asked')
@@ -198,7 +199,7 @@ class App(Adw.Application):
         sc = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER); sc.set_child(self.list)
         btns = []
         for text, fn in (('Settings', lambda *_: self.open_settings(None, None, None)), ('Add Asterwake to Steam', lambda *_: self.steam_launcher()),
-                         ('Add a game file', lambda *_: self.add_nup())):
+                         ('Add a game file', lambda *_: self.add_nup()), ('Game profiles', lambda *_: self.guard(self.open_profiles))):
             b = Gtk.Button(label=text); b.connect('clicked', fn); btns.append(b)
         if gpumem_needed():
             b = Gtk.Button(label='Fix the white screen'); b.connect('clicked', lambda *_: self.fix_white()); btns.append(b); self.fix_btn = b
@@ -503,6 +504,63 @@ class App(Adw.Application):
             self.tell(f'Could not delete:\n' + '\n'.join(tilde(p) for p in bad) if bad else f'Deleted {what} of {name}.')
         self.ask(f'Delete {what} of {name}?\n\n{after}\nYour saves and settings are kept.', 'Delete', go)
 
+    # ---- game profiles: the ones this version's release offers (profiles.tsv), downloaded into the packer's profiles folder for Prepare. Prepare fetches the
+    # profile of the game it prepares by itself; here the player can fetch others ahead (offline later) or delete them. Switch 1 profiles are hidden behind
+    # a switch: this AppImage runs no Switch 1 game (Peanuts Native does)
+    def open_profiles(self):
+        page = Adw.PreferencesPage(); self.prof_page = page; self.prof_show1 = getattr(self, 'prof_show1', False)
+        g = Adw.PreferencesGroup(title='Game profiles', description='Reading the list of this version…'); page.add(g); self.prof_groups = [g]
+        self.nav.push(Adw.NavigationPage(title='Game profiles', tag='profiles', child=self.toolbar('Game profiles', page)))
+        def load():
+            lst = core.profile_list()
+            GLib.idle_add(lambda: (self.guard(self.fill_profiles, lst), False)[1])
+        threading.Thread(target=load, daemon=True).start()
+
+    def fill_profiles(self, lst):
+        page = getattr(self, 'prof_page', None)
+        if not page: return
+        for grp in list(getattr(self, 'prof_groups', [])):
+            try: page.remove(grp)
+            except Exception: pass
+        self.prof_groups = []
+        if lst is None:
+            g = Adw.PreferencesGroup(title='Game profiles', description="This version's release has no separate profiles (or there is no network): Prepare downloads "
+                                     "the whole source with every Switch 2 profile, as before.")
+            page.add(g); self.prof_groups.append(g); return
+        here = sum(1 for p in lst if p['here'])
+        top = Adw.PreferencesGroup(title='Game profiles', description=f'A profile is what Prepare needs to know about one game. Prepare downloads the one it needs by '
+                                   f'itself; download others here to prepare them later without network. {here} downloaded.')
+        sw = Adw.SwitchRow(title='Show Switch 1 profiles', subtitle='Asterwake runs Switch 2 games. For Switch 1, Peanuts Native is recommended.', active=self.prof_show1)
+        sw.connect('notify::active', lambda r, _p: (setattr(self, 'prof_show1', r.get_active()), self.guard(self.fill_profiles, lst)))
+        top.add(sw); page.add(top); self.prof_groups.append(top)
+        hs = hosts()
+        for sw_n, title in (('2', 'Switch 2'), ('1', 'Switch 1')):
+            if sw_n == '1' and not self.prof_show1: continue
+            g = Adw.PreferencesGroup(title=title)
+            for p in sorted((p for p in lst if p['switch'] == sw_n), key=lambda p: (not p['here'], p['name'].lower())):
+                sub = f"{p['id']} · {human(p['bytes'])}" + (f" · {p['readiness']}" if p['readiness'] not in ('', '-') else '')
+                if p['id'] not in hs: sub += ' · this AppImage cannot run it'
+                r = Adw.ActionRow(title=p['name'], subtitle=sub)
+                b = Gtk.Button(label='Delete' if p['here'] else 'Download', valign=Gtk.Align.CENTER, css_classes=['destructive-action' if p['here'] else 'suggested-action'])
+                b.connect('clicked', lambda btn, p=p: self.guard(self.profile_action, p, btn, lst))
+                r.add_suffix(b); r.set_activatable_widget(b); g.add(r)
+                if p['id'] == getattr(self, 'prof_focus', None): GLib.idle_add(lambda r=r: (r.grab_focus(), False)[1])   # (the pad stays on the row just changed)
+            page.add(g); self.prof_groups.append(g)
+
+    def profile_action(self, p, btn, lst):
+        if self.busy: self.tell('A game is being prepared: wait until it ends.'); return
+        remove = p['here']; self.prof_focus = p['id']
+        btn.set_sensitive(False); btn.set_label('Deleting…' if remove else 'Downloading…')
+        def run():
+            r = subprocess.run(['sh', '-c', core.profile_script(p['id'], remove)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=core.step_env())
+            llog(f"profiles: {'delete' if remove else 'download'} {p['id']}: exit {r.returncode} {r.stdout.strip()[-300:]}")
+            def done():
+                if r.returncode == 0: p['here'] = not remove
+                else: self.tell(f"{'Deleting' if remove else 'Downloading'} the profile of {p['name']} failed:\n\n" + r.stdout.strip()[-600:])
+                self.fill_profiles(lst)
+            GLib.idle_add(lambda: (self.guard(done), False)[1])
+        threading.Thread(target=run, daemon=True).start()
+
     # ---- the last log
     def open_log(self, i, name):
         f = last_log(i)
@@ -604,7 +662,7 @@ class App(Adw.Application):
                 self.pulse = GLib.timeout_add(300, lambda: (self.bar.pulse() if self.bar else None, True)[1])
                 self.start(tools, self.tools_done, 'pack tools', [PE])
             else: self.run_pack()
-        if tools: self.ask('Preparing needs the pack tools of this Asterwake version, once: its source (about 130 MB), Python packages and the .NET 10 runtime. About 10 minutes. Download them now?', 'Download', go)
+        if tools: self.ask('Preparing needs the pack tools of this Asterwake version, once: the packer (about 20 MB, or 130 MB when this version\'s release has no separate tools), Python packages and the .NET 10 runtime, then this game\'s profile. About 10 minutes. Download them now?', 'Download', go)
         else: self.guard(go)
 
     def start(self, script, done, what, watch):

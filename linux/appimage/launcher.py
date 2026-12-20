@@ -246,7 +246,7 @@ class Window(QWidget):
         self.src = os.path.join(PE, 'src-' + SRC['commit'][:12])
         need_tools = not (os.access(os.path.join(self.src, 'linux/tools/linux-pack.sh'), os.X_OK) and os.access(os.path.join(PE, 'venv/bin/python'), os.X_OK)
                           and os.access(os.path.join(PE, 'dotnet/dotnet'), os.X_OK))
-        if need_tools and not yes(self, 'Preparing needs the pack tools of this Asterwake version, once:\n• its source (about 130 MB)\n'
+        if need_tools and not yes(self, 'Preparing needs the pack tools of this Asterwake version, once:\n• the packer (about 20 MB, or 130 MB when the release has no separate tools)\n'
                                                '• Python packages and the .NET 10 runtime (first time only)\n\nAbout 10 minutes. Download them now?'):
             return
         self.busy, self.nup, self.out = i, nup, os.path.join(PACKS, i); self.busy_e = {'name': nup_name(nup), 'nup': nup}
@@ -309,8 +309,8 @@ class Window(QWidget):
 
     def run_pack(self):
         shutil.rmtree(self.out + '.new', ignore_errors=True); self.bar.setRange(0, 100); self.bar.setValue(1); self.step.setText('Reading the game file…')
-        script = (f'NX_PACK_ENV="{PE}" exec "{self.src}/linux/tools/linux-pack.sh" "$0" -j 4 -J 6 --made-by "AppImage {SRC["commit"]}" --out "{self.out}.new"')
-        open(self.log, 'w').close(); self.start(script.replace('"$0"', shq(self.nup)), self.pack_done, 'prepare', [self.out + '.new', self.out + '-work'])
+        script = prepare_scripts(self.nup, self.out)[1]   # (launcher_core: the game's profile first, then linux-pack.sh)
+        open(self.log, 'w').close(); self.start(script, self.pack_done, 'prepare', [self.out + '.new', self.out + '-work'])
 
     def output(self):
         self.last_act = time.monotonic()

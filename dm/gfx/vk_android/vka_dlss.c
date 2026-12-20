@@ -225,6 +225,19 @@ static void vela_fg_mark_emit(VkCommandBuffer cb, const p_dlss *o, vka_img *di, 
                           mi->f.vk, mi->w, mi->h, di->f.vk, di->w, di->h, iw, ih, m.display_w, m.display_h, mvx, mvy, m.flags);
 }
 
+// DM_VK_VELAFG_HUDLESS=1 (live, with DM_VK_VELAFG): after the stand-in has written the game's DLSS output, a second mark (op VELA_FG_OP_HUDLESS = 2 of the same ABI)
+// names that image: the 3D scene before the game draws its interface, which Vela's layer copies into its HUD-less ring and compares with the presented frame to keep
+// the HUD (health bars, text, compass) out of the generated frames' motion. Only an output at the origin, level 0, at least 320x180 (what the layer takes). The motion
+// mark's buffer is reused: the layer consumes each 256-byte write as it is recorded, so the two do not race
+static void vela_fg_hudless_emit(VkCommandBuffer cb, vka_img *d, uint32_t dl, int dx, int dy, int ow, int oh) {
+    if (!VKA_ENV("DM_VK_VELAFG", 0) || !VKA_ENV("DM_VK_VELAFG_HUDLESS", 0) || VF.state != 1 || !d) return;
+    if (dl || dx || dy || ow < 320 || oh < 180) { VRED_ONCE("Vela FrameGen: DLSS output at level %u, %d,%d %dx%d: no HUD-less mark (level 0 at the origin, at least 320x180)", dl, dx, dy, ow, oh); return; }
+    vela_fg_mark m = {.magic = 0x314D4746414C4556ull, .ver = 1, .op = 2, .seq = ++VF.seq};
+    m.hudless_img = (uint64_t)(uintptr_t)d->img; m.hudless_fmt = (uint32_t)d->f.vk; m.hudless_layout = VK_IMAGE_LAYOUT_GENERAL; m.hudless_w = (uint32_t)ow; m.hudless_h = (uint32_t)oh;
+    vk.vkCmdUpdateBuffer(cb, VF.buf, 0, sizeof m, &m);
+    static int once; if (!once) { once = 1; VLOG("Vela FrameGen: HUD-less marks on (the DLSS output, VkFormat %d, %dx%d of %ux%u)", d->f.vk, ow, oh, d->w, d->h); }
+}
+
 int vka_dlss_run(VkCommandBuffer cb, const p_dlss *o, int mode, vka_img *s, uint32_t sl, VkFormat sfmt, int sx, int sy, int iw, int ih, vka_img *d, uint32_t dl, int enc, int dx, int dy, int ow, int oh) {
     if (mode < 2 || mode == 4 || mode > 6 || !dl_ready()) return 0;
     if (d->f.kind) { VRED_ONCE("DLSS stand-in: an integer or depth output (VkFormat %d): the bilinear path instead", d->f.vk); return 0; }
@@ -383,6 +396,7 @@ int vka_dlss_run(VkCommandBuffer cb, const p_dlss *o, int mode, vka_img *s, uint
     VkImageBlit bl = {{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{0, 0, 0}, {ow, oh, 1}}, {VK_IMAGE_ASPECT_COLOR_BIT, dl, 0, 1}, {{dx, dy, 0}, {dx + ow, dy + oh, 1}}};
     vk.vkCmdBlitImage(cb, D.r.img, VK_IMAGE_LAYOUT_GENERAL, d->img, VK_IMAGE_LAYOUT_GENERAL, 1, &bl, VK_FILTER_NEAREST);
     vka_barrier(cb);
+    vela_fg_hudless_emit(cb, d, dl, dx, dy, ow, oh);
     D.lmode = mode; D.n++;
     if (D.n == 1 || (!(D.n & (D.n - 1)) && D.n <= 4096) || D.n % 18000 == 0)
         VLOGQ(present, "DLSS stand-in (%s): %dx%d → %dx%d, reset %u, jitter %.3f %.3f (%llu evaluations)", how, iw, ih, ow, oh, o->reset, o->jitter[0], o->jitter[1], (unsigned long long)D.n);

@@ -19,10 +19,11 @@ stay open for a while.
 ## What works and what is missing
 
 Works: the Vulkan replay on Turnip, sound (SDL3 audio, PipeWire), gamepads, touch and rumble (SDL3), saves, `.nup` game
-files and their add-ons, the replay's selftest (`--vk-selftest`).
+files and their add-ons, the replay's selftest (`--vk-selftest`), H.264 movies (FFmpeg's libavcodec, software:
+`dm/host/plat/movie_avc_ffmpeg.c` instead of the Android file; Mario Kart 8 Deluxe's menus wait for their previews'
+pictures and stopped at "Single Player" without it).
 
-Missing: H.264 / AAC (no AMediaCodec: `linux/shim/shim_media.c` is a stub; Mario Kart World's intros and cutscenes play
-without it), motion sensors (SDL3 can read a pad's own gyro, but the Odin 2 Pro's built-in pad exposes none on this image), host
+Missing: AAC sound (no AMediaCodec: `linux/shim/shim_media.c` is a stub), motion sensors (SDL3 can read a pad's own gyro, but the Odin 2 Pro's built-in pad exposes none on this image), host
 unit tests run on Linux, and the run-time shader layer's builds ("shaders are built while you play", `android/SHADERS.md`): the host
 writes the layer's requests (`DM_VK_LAYER`), but on Android the app runs `dm/gfx/tools/shader_layer.py` for them while the game
 plays, and nothing on Linux does that yet. So a game prepared on Linux gets the whole shader set, as before 0.3.40 (a pack made
@@ -61,7 +62,9 @@ arm64 libraries) is built on first use, by `linux/build.sh` or `linux/build-sdl3
 Docker the container runs as root, which is the caller there: run as the caller's own ID it could not write to the
 repository (`CMake Error: Unable to (re)create the private pkgRedirects directory`). SDL3:
 `linux/sysroot/{include/SDL3,lib/libSDL3.so}` when there is one (copied from the target system), else SDL3 built from
-source by `linux/build-sdl3.sh` (git tag `release-3.4.2`). The first build takes some minutes. One binary per game: the
+source by `linux/build-sdl3.sh` (git tag `release-3.4.2`). FFmpeg's libavcodec is built from its release archive (pinned
+by sha256) by `linux/build-ffmpeg.sh`, with the H.264 decoder alone, and linked statically: LGPL-2.1-or-later as
+configured, its licence text goes into the AppImage; `NX_NO_FFMPEG=1` builds without it. The first build takes some minutes. One binary per game: the
 game profile is compiled in, as on Android. Run time needs glibc ≥ 2.39, libSDL3, libxcb, libz, and a Vulkan driver with
 `VK_EXT_map_memory_placed` (Turnip).
 

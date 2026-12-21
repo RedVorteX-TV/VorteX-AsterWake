@@ -291,6 +291,19 @@ A decoder hands out as many outputs as it has slots, and while every slot is tak
 - **Fix:** a Flush closes the Vorbis decoder, and the next packet opens it again from the headers (`md_vorbis_open`), as at the start of a stream. `t_movie_vpx` builds a small Vorbis stream, flushes twice and checks that the same samples come again.
 - **Found on:** [Super Smash Bros. Ultimate](../../dm/games/01006A800016E000/README.md) (13.0.5, iPhone: the opening movie, after the app lost focus once. [#505](https://github.com/seedds/nxnative/issues/505) reported the same silence and was closed after a reinstall, with the app having been backgrounded once in the silent session).
 
+### The Linux host had no H.264 decoder
+
+- **Symptom:** On Linux a game stops at a screen with a movie in it, the music going on and frames still presented:
+  Mario Kart 8 Deluxe after "Single Player" on its menu. The log has `[movie] Configure`, ten
+  `SendInputBufferForDecode` lines and `[RED] movie: the phone has no H.264 decoder (video/avc), no pictures`.
+- **Cause:** The Linux host built `dm/host/plat/movie_avc_android.c` against `linux/shim/shim_media.c`, whose
+  `AMediaCodec_createDecoderByType` returns NULL. The game waits for a picture before it goes on.
+- **Fix:** `dm/host/plat/movie_avc_ffmpeg.c` implements `hle_movie_avc.h` on FFmpeg's libavcodec (software, slice
+  threads), built with the H.264 decoder alone by `linux/build-ffmpeg.sh` and linked statically. The log then has
+  `[movie] AVC: libavcodec <version> decoding, profile <n>`. `NX_NO_FFMPEG=1` builds the host as before.
+- **Found on:** [Mario Kart 8 Deluxe](../../dm/games/0100152000022000/README.md) 4.0.1 on an AYN Odin 3
+  (Snapdragon 8 Elite, Turnip).
+
 ## The Switch 2's decoder API
 
 ### `nn::codec` video decoders taken over

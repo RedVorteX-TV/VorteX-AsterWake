@@ -38,6 +38,10 @@ printf 'commit %s\nurl %s\nversion %s\nchain %s\nabi %s\n' "$(git -C "$ROOT" rev
 # library is of a row's older version as ready (the host plays a library of another version with its ABI), not as one to prepare again
 cp "$ROOT/dm/gfx/vk_android/vka_known_transitions.tsv" "$APPDIR/usr/share/asterwake/known_transitions.tsv"
 cp "$HERE/launcher.py" "$HERE/steam_shortcut.py" "$ROOT/linux/tools/pack-src.sh" "$APPDIR/usr/share/asterwake/"
+# FFmpeg's licence, for the libavcodec the hosts link statically (linux/build-ffmpeg.sh)
+if [ -f "$ROOT/linux/build/ffmpeg/src/COPYING.LGPLv2.1" ]; then
+  mkdir -p "$APPDIR/usr/share/licenses/ffmpeg" && cp "$ROOT/linux/build/ffmpeg/src/COPYING.LGPLv2.1" "$ROOT/linux/build/ffmpeg/src/LICENSE.md" "$APPDIR/usr/share/licenses/ffmpeg/"
+fi
 # The shared-font stand-ins, as the APK carries them (GameFonts.java, build.gradle nxExtFont): Noto Sans as standard.ttf and the button icons' nintendo_ext.ttf
 # (dm/tools/make_ext_font.py, letters from the same Noto Sans; fontTools in a Python environment of its own under tools/). AppRun sets DM_FONT_DIR to them
 F="$APPDIR/usr/share/asterwake/fonts"; mkdir -p "$F"

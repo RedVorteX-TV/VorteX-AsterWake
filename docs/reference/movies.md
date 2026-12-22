@@ -396,3 +396,10 @@ A decoder hands out as many outputs as it has slots, and while every slot is tak
 - Unity's `Hidden/VideoDecode` samples luma as `.w` of an `R8` texture with the swizzle `(0, 0, 0, R)` (Unity's Alpha8) and chroma from an `RG8` texture at half size; both are CPU-written block-linear textures ([nvn-objects.md](nvn-objects.md)).
 - **Check:** to check the movie path apart from the decoder, fill the frames with a gradient in `hle_movie.c`; it should appear on screen.
 - **Found on:** [Fire Emblem Engage](../../dm/games/0100A6301214E000/README.md).
+
+### Movie startup exhausts a small guest stack
+
+- **Symptom:** A movie thread can fail inside Start before decoding a frame.
+- **Cause:** Dispatching decoding to a worker still leaves setup and logging on a guest stack as small as 4 KiB.
+- **Fix:** Route the external movie hooks through HLE_FORCE_BIG.
+- **Found on:** The Binding of Isaac ending movies upstream.

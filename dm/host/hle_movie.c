@@ -27,6 +27,11 @@
 #undef C
 #undef R
 
+// Decoder callers can have only 4 KiB of guest stack. Even logging from Start can exhaust it
+// before the worker gets the frame. Use the host stack for every external movie entry.
+#undef HLE_FORCE
+#define HLE_FORCE HLE_FORCE_BIG
+
 #if 0
 HLE_FORCE("_ZN5movie9Extractor13SetDataSourceEPKc", "movie demuxer: the host does not play movies yet, opening fails (0x1000)", int, h_movie_SetSource, void *self, const char *path) {
     (void)self; static int red; if (!red++) LOG("[RED] movie: the host does not demux, opening reports failure (first %s)", path ? path : "(null)");

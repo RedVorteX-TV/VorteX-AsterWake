@@ -261,7 +261,8 @@ VkDescriptorSet vka_set_alloc(VkDescriptorSetLayout l) {
 static struct {
     int on, classic; VkRect2D area; uint32_t full_w, full_h, layers, samples; int area_cut, half;   // half: over a half-size shadow map alone (vka_img.half); classic: begun as a VkRenderPass (DM_VK_CLASSIC_RP); area_cut: area narrowed by DM_VK_RP_AREA
     uint32_t ncolor; VkFormat cf[8]; uint8_t ckind[8]; VkFormat df, sf;
-    vka_img *cim[8], *dim; uint32_t clv[8], cl0[8]; int nci;   // the colour attachments (DM_VK_NANSCAN) and the depth one (DM_ER_DLSS_FULL_RECT)
+    vka_img *cim[8], *dim; uint32_t clv[8], cl0[8]; int nci;
+    uint32_t tr_n; uint64_t tr_ps0, tr_ps1, tr_vs0;   // DM_VK_PASSLOG: the pass's draws and its first and last pixel shader keys (first vertex shader)   // the colour attachments (DM_VK_NANSCAN) and the depth one (DM_ER_DLSS_FULL_RECT)
     p_set_rt rt; int has_rt;                             // the targets it was opened for: a later SET_RT of the same targets keeps it open
     uint64_t serial[9];
     uint32_t cnl[8], dnl; VkExtent2D cext[8], dext;      // each attachment's layers and level size (clears in the pass must cover what they would outside it)
@@ -561,6 +562,14 @@ void vka_rp_end_at(const char *file, int line) {
     vka_rcg_pass_end();   // conditional rendering begun in the pass ends in it, before anything else is recorded (vka_exec.c Render conditions on the GPU)
     if (PC.n) pc_flush();
     if (!R.on) return;
+    if (vka_passlog_on()) {   // DM_VK_PASSLOG: one line per pass of the traced frames (which pass holds the picture before the interface, for Vela's HUD-less mark)
+        uint64_t vka_frame(void); extern uint64_t vka_dlss_frame;
+        vka_img *c = R.nci ? R.cim[0] : NULL;
+        VLOG("passlog f%llu pass %llu: colour0 %p %ux%u fmt %d (+%d more), depth %s, area %ux%u, %u draws, ps %016llx..%016llx vs %016llx%s",
+             (unsigned long long)vka_frame(), (unsigned long long)vka_n_rp, c ? (void *)c->img : NULL, c ? c->w : 0, c ? c->h : 0, c ? (int)c->f.vk : 0, R.nci > 1 ? R.nci - 1 : 0,
+             R.dim ? "yes" : "no", R.area.extent.width, R.area.extent.height, R.tr_n, (unsigned long long)R.tr_ps0, (unsigned long long)R.tr_ps1, (unsigned long long)R.tr_vs0,
+             vka_dlss_frame == vka_frame() ? " (after DLSS)" : "");
+    }
     if (g_zlog_pass && zlog_room()) VLOG("zlog pass %llu end", (unsigned long long)vka_n_rp);
     g_zlog_pass = 0;
     vka_oq_pass_end();   // an occlusion query active in the pass ends inside it
@@ -3617,6 +3626,12 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
         crash_draws += emitted; crash_kind = mesh || memu_e ? "render (last mesh)" : "render (last vertex)";
         crash_shader = memu_e ? memu_e->ms->key : mesh ? sh[7]->key : sh[0] ? sh[0]->key : 0;
         crash_pixel = sh[1] ? sh[1]->key : 0;
+    }
+    if (vka_passlog_on()) { if (!R.tr_n++) { R.tr_ps0 = sh[1] ? sh[1]->key : 0; R.tr_vs0 = sh[0] ? sh[0]->key : 0; } R.tr_ps1 = sh[1] ? sh[1]->key : 0; }
+    {   // Vela FrameGen's HUD-less picture (vka_dlss.c vka_velafg_hudless): after the game's draw of its full-size picture before the interface, the pass ends so the mark
+        // can name that target; the interface's draws open it again (loading what is there)
+        uint64_t pk = sh[1] ? vka_velafg_preui_key() : 0;
+        if (pk && sh[1]->key == pk && R.nci == 1 && R.cim[0] && !R.clv[0] && !R.cl0[0] && R.cim[0]->w >= 1280 && R.cim[0]->h >= 720) { vka_img *t = R.cim[0]; vka_rp_end(); vka_velafg_hudless(g_cb, t, (int)t->w, (int)t->h, "the picture before the interface"); }
     }
     g_draws++;
     if (capture && vka_tf_written()) capture = -capture;

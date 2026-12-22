@@ -648,7 +648,9 @@ DM_VK_VELA_HDR	diagnostic	(Linux, live) Vela FSR 4: `1` hands the colour as HDR 
 DM_VELA_LIB	setting	(Linux, launch) the path of libawvela.so, Vela's FSR 4 provider (AppRun: the AppImage's usr/lib/vela)
 DM_VK_VELAFG	setting	(Linux, live) `1`: the DLSS stand-in hands the game's motion vectors and depth to Vela's NPU frame generation layer (VK_LAYER_VELA_npufg, VELAFGM1 marks). Set by AppRun with `NX_VELA_FG=1`
 DM_VK_VELAFG_DINV	diagnostic	(Linux, live) Vela FrameGen marks: the depth is reversed (default `1`)
-DM_VK_VELAFG_HUDLESS	diagnostic	(Linux, live) `1` with `DM_VK_VELAFG`: a second Vela FrameGen mark (op HUDLESS) names the DLSS stand-in's output, the 3D scene before the interface, for Vela's HUD protection (default `0`)
+DM_VK_VELAFG_HUDLESS	diagnostic	(Linux, live) with `DM_VK_VELAFG`: a second Vela FrameGen mark (op HUDLESS) names a picture without the interface, for Vela's HUD protection. `1`: the game's full-size picture before its interface (the draw `DM_VK_VELAFG_HUDLESS_PS` names; the pass ends after it); `2`: the DLSS stand-in's output (smaller than the swapchain); default `0`
+DM_VK_VELAFG_HUDLESS_PS	diagnostic	(Linux, read once) `<16 hex>`: the pixel shader key of the draw that leaves the picture before the interface, for `DM_VK_VELAFG_HUDLESS=1` (default for Elden Ring `985125954dcd8a70`, its scene copy into the 1920x1080 interface target; found with `DM_VK_PASSLOG`)
+DM_VK_PASSLOG	diagnostic	`=<frame>` (live) one log line per render pass of the 3 frames from that frame on: colour target, size, format, draws, first and last pixel shader key, and whether the DLSS stand-in already ran in the frame
 DM_VK_VELAFG_JMV	diagnostic	(Linux, live) Vela FrameGen marks: the motion vectors carry the jitter (default `0`)
 DM_VK_VELAFG_MV	diagnostic	(Linux, live) Vela FrameGen marks: the motion vectors' sign (default `1`; `-1` for A/B)
 DM_VK_GSR2_MV	diagnostic	(Android, live) the sign of the game's motion vectors for GSR2 (default `1`; `-1` for A/B)

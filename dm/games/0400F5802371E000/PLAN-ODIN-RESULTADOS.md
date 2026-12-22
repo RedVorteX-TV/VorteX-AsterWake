@@ -64,11 +64,16 @@ Vela FrameGen 2x with the game's motion (GSR2), 720p, 24 slots, tessellation fix
 | V1 | yes | 2 | 39.4 | 21.3 | 74.2-74.8 | `HUDless capture active! 1280x720 fmt=64`; game motion active |
 | V2 | — | 0 | | | | not run: the 4.2 checks were not done |
 
-- **The mark works, the matte does not engage.** Vela's layer copies our image (`HUDless capture active!`), but its HUD-less matte needs the HUD-less image at
-  the swapchain's size (1920x1080); the DLSS stand-in's output is 1280x720 at 720p (1536x864 without), so the layer never logs
-  `HUDless Dual-Frame Alpha-Matte active!` and keeps its own HUD guess (`BlindHUD`). No change in FPS. `DM_VK_VELAFG_HUDLESS` stays off by default.
-- **Next step:** mark the 1920x1080 picture the game composites before its interface (the first UI draw of the frame, plan 4.1 point 1, second candidate),
-  not the DLSS output.
+- **First try (V1, the DLSS output):** Vela's layer copies the image (`HUDless capture active! 1280x720`), but its matte needs the swapchain's size, so it never
+  engaged.
+- **Second try (V1b, 2026-12-22): the 1920x1080 picture before the interface.** `DM_VK_PASSLOG` showed Elden Ring's frame end: DLSS op, the game's post passes on
+  its A2B10G10R10 target, then a pass on a 1920x1080 RGBA8 target that opens with a full-screen draw (pixel shader `985125954dcd8a70`, the scene scaled to
+  1080p) and continues with the HUD; text atlases (416x64) and a second HUD pass follow. With `DM_VK_VELAFG_HUDLESS=1` the pass now ends after that draw and the
+  mark names its target: Vela logs `HUDless capture active! 1920x1080 fmt=37`. Picture unchanged by the split; game FPS 39.4-39.7, shown FPS 74.1 (as V0).
+- **But Vela does not use the matte with the game's motion:** its layer turns the HUD-less matte off whenever game motion vectors are present (`!hasGm` in the
+  matte condition) and uses its plain HUD-less extraction instead, which logs nothing. Whether that extraction now protects the HUD could not be told from logs
+  or screenshots (`VELA_NPUFG_HUD_DEBUG=1` showed no tint in three shots, which may be real frames). Needs a look on the console during fast camera turns.
+  `DM_VK_VELAFG_HUDLESS` stays off by default.
 - 4.2 (reversed depth, jitter, resets) not checked yet; the marks still say depth reversed (`flags 0x91`), no jitter. At 720p the render size Vela gets is
   960x540 of 1920x1080 targets, as before.
 

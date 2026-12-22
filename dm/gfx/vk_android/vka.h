@@ -74,6 +74,10 @@ static inline double vka_env_c(vka_envc *c, const char *key, double def) {
 // DM_ER_DLSS_FULL_RECT=1 (Elden Ring, PR #14): the DLSS stand-in's input is the viewport the frame drew into (vka_img vp_*). Off by default: on the Odin 3 at
 // DM_ER_OUTPUT=720 it alternated between 960x540 (the scene) and 1280x720 (a later draw into the same target) from frame to frame, while DM_VK_DLSS_IN_PCT, which
 // elden_resolution sets for a fixed scene scale, gave 960x540 every frame (PR14-RESULTADOS.md)
+// DM_VK_PASSLOG=<first frame>: logs every render pass of the 3 frames from that frame on (vka_draw.c vka_rp_end_at)
+static inline int vka_passlog_on(void) { uint64_t vka_frame(void); int f = VKA_ENV("DM_VK_PASSLOG", 0); return f > 0 && vka_frame() >= (uint64_t)f && vka_frame() < (uint64_t)f + 3; }
+struct vka_img; void vka_velafg_hudless(VkCommandBuffer cb, struct vka_img *img, int w, int h, const char *what);   // vka_dlss.c: Vela FrameGen's HUD-less mark
+uint64_t vka_velafg_preui_key(void);   // vka_dlss.c: the pixel shader key of the draw that leaves the picture before the interface (0: none / off)
 static inline int vka_er_full_rect(void) { return VKA_ENV("DM_ER_DLSS_FULL_RECT", 0); }
 // Candidate full-size pictures and half-width chroma planes. The address identifies a codec read or pool.
 static inline int vka_picture_trace(uint32_t width) {

@@ -1902,7 +1902,9 @@ written:
 // The colour's and the output's sRGB-ness is the textures' (NVN formats), not their images': the replay stores an sRGB texture as its UNORM twin, and one image may be shared
 // by a texture and its twin. An sRGB input is read through its decoding view and an sRGB output written encoded, as DLSS reads and writes them on the console; a blit, which
 // moves the stored values as they are, is used only where both textures agree
+uint64_t vka_dlss_frame;   // the frame the DLSS stand-in last ran in (DM_VK_PASSLOG)
 static void dlss_eval(const p_dlss *o) {
+    { uint64_t vka_frame(void); vka_dlss_frame = vka_frame(); }
     static uint64_t n;
     int mode = VKA_ENV("DM_VK_DLSS", 3);
     if (mode <= 0) return;

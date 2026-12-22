@@ -225,17 +225,29 @@ static void vela_fg_mark_emit(VkCommandBuffer cb, const p_dlss *o, vka_img *di, 
                           mi->f.vk, mi->w, mi->h, di->f.vk, di->w, di->h, iw, ih, m.display_w, m.display_h, mvx, mvy, m.flags);
 }
 
-// DM_VK_VELAFG_HUDLESS=1 (live, with DM_VK_VELAFG): after the stand-in has written the game's DLSS output, a second mark (op VELA_FG_OP_HUDLESS = 2 of the same ABI)
-// names that image: the 3D scene before the game draws its interface, which Vela's layer copies into its HUD-less ring and compares with the presented frame to keep
-// the HUD (health bars, text, compass) out of the generated frames' motion. Only an output at the origin, level 0, at least 320x180 (what the layer takes). The motion
-// mark's buffer is reused: the layer consumes each 256-byte write as it is recorded, so the two do not race
-static void vela_fg_hudless_emit(VkCommandBuffer cb, vka_img *d, uint32_t dl, int dx, int dy, int ow, int oh) {
-    if (!VKA_ENV("DM_VK_VELAFG", 0) || !VKA_ENV("DM_VK_VELAFG_HUDLESS", 0) || VF.state != 1 || !d) return;
-    if (dl || dx || dy || ow < 320 || oh < 180) { VRED_ONCE("Vela FrameGen: DLSS output at level %u, %d,%d %dx%d: no HUD-less mark (level 0 at the origin, at least 320x180)", dl, dx, dy, ow, oh); return; }
+// DM_VK_VELAFG_HUDLESS (live, with DM_VK_VELAFG): a second mark (op VELA_FG_OP_HUDLESS = 2 of the same ABI) names a picture of the frame without its interface, which
+// Vela's layer copies into its HUD-less ring and compares with the presented frame to keep the HUD (health bars, text, compass) out of the generated frames' motion.
+// Its matte needs that picture at the swapchain's size. 1: the game's own full-size picture before its interface (vka_draw.c, the draw named by vka_velafg_preui_key,
+// Elden Ring's scene copy into its 1920x1080 RGBA8 interface target); 2: the DLSS stand-in's output (smaller than the swapchain: the layer copies it, its matte does not
+// engage). Level 0 at the origin, at least 320x180 (what the layer takes). The motion mark's buffer is reused: the layer consumes each 256-byte write as it is recorded
+void vka_velafg_hudless(VkCommandBuffer cb, struct vka_img *d, int w, int h, const char *what) {
+    if (!VKA_ENV("DM_VK_VELAFG", 0) || VF.state != 1 || !d) return;
+    if (w < 320 || h < 180) { VRED_ONCE("Vela FrameGen: HUD-less picture %dx%d: no mark (at least 320x180)", w, h); return; }
     vela_fg_mark m = {.magic = 0x314D4746414C4556ull, .ver = 1, .op = 2, .seq = ++VF.seq};
-    m.hudless_img = (uint64_t)(uintptr_t)d->img; m.hudless_fmt = (uint32_t)d->f.vk; m.hudless_layout = VK_IMAGE_LAYOUT_GENERAL; m.hudless_w = (uint32_t)ow; m.hudless_h = (uint32_t)oh;
+    m.hudless_img = (uint64_t)(uintptr_t)d->img; m.hudless_fmt = (uint32_t)d->f.vk; m.hudless_layout = VK_IMAGE_LAYOUT_GENERAL; m.hudless_w = (uint32_t)w; m.hudless_h = (uint32_t)h;
     vk.vkCmdUpdateBuffer(cb, VF.buf, 0, sizeof m, &m);
-    static int once; if (!once) { once = 1; VLOG("Vela FrameGen: HUD-less marks on (the DLSS output, VkFormat %d, %dx%d of %ux%u)", d->f.vk, ow, oh, d->w, d->h); }
+    static int once; if (!once) { once = 1; VLOG("Vela FrameGen: HUD-less marks on (%s, VkFormat %d, %dx%d of %ux%u)", what, d->f.vk, w, h, d->w, d->h); }
+}
+uint64_t vka_velafg_preui_key(void) {   // the pixel shader of the draw that leaves the frame's picture without its interface: DM_VK_VELAFG_HUDLESS_PS=<16 hex>, default per game
+    static uint64_t k; static int init;
+    if (!init) { init = 1; const char *e = getenv("DM_VK_VELAFG_HUDLESS_PS"); k = e && *e ? strtoull(e, NULL, 16) : 0;
+#ifdef DM_GAME_ID
+        // Elden Ring 1.0.1: after the DLSS op and the game's post passes on its A2B10G10R10 target, a pass on a 1920x1080 RGBA8 target opens with this full-screen
+        // draw (the scene scaled to 1920x1080), then draws the HUD; text atlases (416x64) and a second HUD pass follow (DM_VK_PASSLOG, 2026-12-22)
+        if (!e && !strcmp(DM_GAME_ID, "0400F5802371E000")) k = 0x985125954dcd8a70ull;
+#endif
+    }
+    return VKA_ENV("DM_VK_VELAFG", 0) && VKA_ENV("DM_VK_VELAFG_HUDLESS", 0) == 1 ? k : 0;
 }
 
 int vka_dlss_run(VkCommandBuffer cb, const p_dlss *o, int mode, vka_img *s, uint32_t sl, VkFormat sfmt, int sx, int sy, int iw, int ih, vka_img *d, uint32_t dl, int enc, int dx, int dy, int ow, int oh) {
@@ -396,7 +408,7 @@ int vka_dlss_run(VkCommandBuffer cb, const p_dlss *o, int mode, vka_img *s, uint
     VkImageBlit bl = {{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{0, 0, 0}, {ow, oh, 1}}, {VK_IMAGE_ASPECT_COLOR_BIT, dl, 0, 1}, {{dx, dy, 0}, {dx + ow, dy + oh, 1}}};
     vk.vkCmdBlitImage(cb, D.r.img, VK_IMAGE_LAYOUT_GENERAL, d->img, VK_IMAGE_LAYOUT_GENERAL, 1, &bl, VK_FILTER_NEAREST);
     vka_barrier(cb);
-    vela_fg_hudless_emit(cb, d, dl, dx, dy, ow, oh);
+    if (VKA_ENV("DM_VK_VELAFG_HUDLESS", 0) == 2 && !dl && !dx && !dy) vka_velafg_hudless(cb, d, ow, oh, "the DLSS output");
     D.lmode = mode; D.n++;
     if (D.n == 1 || (!(D.n & (D.n - 1)) && D.n <= 4096) || D.n % 18000 == 0)
         VLOGQ(present, "DLSS stand-in (%s): %dx%d → %dx%d, reset %u, jitter %.3f %.3f (%llu evaluations)", how, iw, ih, ow, oh, o->reset, o->jitter[0], o->jitter[1], (unsigned long long)D.n);

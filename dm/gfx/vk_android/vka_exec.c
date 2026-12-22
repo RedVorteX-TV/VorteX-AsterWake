@@ -864,7 +864,9 @@ void vka_rp_sub_begin(void) {
         for (int i = 0; i < NSLOT; i++) g_slot[i].cb = cbs[i];
     }
     // Keep the active index stable through commit even if the next submission changes depth.
-    int depth = VKA_ENV("DM_VK_SUBMIT_DEPTH", !strcmp(DM_GAME_ID, "0400F5802371E000") ? 12 : 8);
+    // Elden Ring: 24 (PR #14, bebeecf0). On the Odin 3 at 720p, 60 FPS uncapped: 50.3 -> 52.7 FPS and 76 % -> 59 % of frames over 16.7 ms against 12 (3 runs each,
+    // PR14-RESULTADOS.md); the game submits about 22 command buffers a frame and waited for a free slot
+    int depth = VKA_ENV("DM_VK_SUBMIT_DEPTH", !strcmp(DM_GAME_ID, "0400F5802371E000") ? 24 : 8);
     if (depth < 8 || depth > NSLOT) depth = 8;
     unsigned k = g_slot_i % (unsigned)depth;
     g_slot_i = k + 1;

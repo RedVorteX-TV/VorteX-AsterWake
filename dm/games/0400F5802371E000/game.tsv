@@ -21,10 +21,11 @@ mem_used	0x5600000
 # Use the host's adjustable presentation limiter without changing resolution or game code.
 fps_limit	60
 fps_limit_present	1
-# Game window options (launcher_core.profile_options): the launch-image switches of dm/host/loader.c (elden_timing). DM_ER_OUTPUT=720 has no option: at 720p the
-# 3D picture is cut and enlarged (the DLSS network stays 1536x864), see README.md
+# Game window options (launcher_core.profile_options): the launch-image switches of dm/host/loader.c (elden_timing, elden_resolution)
 option	DM_ER_TIMING	60 FPS (experimental)	The game runs with the 60 FPS frame time instead of 30 (and of its 40 FPS mode). Menus reach 60; in play the Odin 3 gives about 50 FPS	restart	value=60
 option	DM_ER_TIMING	60 FPS capped at 40	The 60 FPS mode held at a steady 40 FPS (the game's own 40 FPS frame time): smoother than 30, steadier than the uncapped 45-55, less heat. Turns the 60 FPS option off	restart	value=40
+# 720p (PR #14, loader.c elden_resolution): the scene and the DLSS stand-in's output at 1280x720 instead of 1536x864. The 3D scale stays a share of 1080p
+option	DM_ER_OUTPUT	720p output (faster)	The picture after the upscaler is 1280×720 instead of 1536×864, then scaled to the screen. On the Odin 3 about +2 FPS at 60, a little softer	restart	value=720
 # 3D resolution (loader.c elden_resolution, DM_ER_SCENE): the scale of the 1920x1080 render targets, before the DLSS stand-in (GSR2) brings it to 1536x864.
 # All off: 50 % (960x540). One key: turning one on turns the others off. Sizes as the game rounds them (to 4 pixels)
 option	DM_ER_SCENE	3D resolution 62.5 % (1200×676)	The 3D picture at 62.5 % of 1080p instead of 50 % (960×540): sharper, more GPU work	restart	value=62.5

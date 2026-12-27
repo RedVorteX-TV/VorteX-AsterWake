@@ -834,11 +834,72 @@ static void elden_resolution(module_t *m) {
         return;
     }
 }
+// Melina cutscene skip, 1.0.1. The object at [x9+0x50] can already be
+// gone. Take the same clean exit used for a missing parent, before [x8+8].
+static void elden_cutscene_guard(module_t *m) {
+    const size_t start = 0x2be5a9c, done = 0x2be84f0;
+    static const uint32_t original[] = {
+        0x52998609, 0xf9475908, 0x3940402a, 0xaa0103f3, 0xf9400108,
+        0x8b090108, 0xf9400115, 0x394042a9, 0x7100013f, 0x7a401944,
+        0x54015160, 0xf9403269, 0xb4015129, 0xf943b519, 0xaa0003f4,
+        0xf90277ff, 0xf9402928, 0xf90273ff, 0xf942a816, 0xf940067c, 0xf9400509
+    };
+    // A second pass reads two such objects. Keep x22 and x24 intact for
+    // the existing skip path at 2bf2fb8. The four table loads that used
+    // their temporary page bases can use x21 (same page) instead.
+    static const struct { uint32_t offset, before, after; } pair[] = {
+        {0x2bf29f4, 0x37002e28, 0x37002e28}, // original skip
+        {0x2bf29f8, 0xa951a708, 0xa951a708}, // ldp x8, x9, [x24, #0x118]
+        {0x2bf2a00, 0x9004d6d5, 0xf9402908}, // ldr x8, [x8, #0x50]
+        {0x2bf2a04, 0x9004d6d6, 0xf9402934}, // ldr x20, [x9, #0x50]
+        {0x2bf2a08, 0x9004d6d7, 0xb4002d88}, // cbz x8, skip
+        {0x2bf2a0c, 0x9004d6d8, 0xb4002d74}, // cbz x20, skip
+        {0x2bf2a10, 0x9004d6da, 0x9004d6da}, // adrp x26
+        {0x2bf2a18, 0xf9402908, 0x9004d6d5}, // adrp x21
+        {0x2bf2a1c, 0xf9402934, 0x9004d6d7}, // adrp x23
+        {0x2bf2a28, 0xf9400509, 0xf9400509}, // ldr x9, [x8, #8]
+        {0x2bf2a70, 0xf94232c5, 0xf94232a5},
+        {0x2bf2a78, 0xf9428b07, 0xf9428aa7},
+        {0x2bf2a90, 0xf9400688, 0xf9400688}, // ldr x8, [x20, #8]
+        {0x2bf2ad8, 0xf94232c5, 0xf94232a5},
+        {0x2bf2ae0, 0xf9428b07, 0xf9428aa7},
+        {0x2bf2af0, 0xa94adbf8, 0xa94adbf8}, // restore x24 and x22
+        {0x2bf2fb8, 0xf9406f08, 0xf9406f08}, // skip: ldr x8, [x24, #0xd8]
+    };
+    if (strcmp(m->build_id, "ae47a0f46afa8322153bc8541855a908") ||
+        m->text_end < 0x2bf2fbc || m->file_image_len < 0x2bf2fbc) return;
+    for (size_t i = 0; i < sizeof pair / sizeof pair[0]; ++i) {
+        if (*(uint32_t *)(m->base + pair[i].offset) != pair[i].before) {
+            LOG("ER cutscene: unexpected pair instructions, skipping guards");
+            return;
+        }
+    }
+    uint32_t *p = (uint32_t *)(m->base + start);
+    if (memcmp(p, original, sizeof original) ||
+        *(uint32_t *)(m->base + done) != 0x911c43ff) {
+        LOG("ER cutscene: unexpected instructions, skipping guard");
+        return;
+    }
+    // Fold the low 0xc30 of the 0xcc30 table offset into both loads.
+    // This frees one instruction without a trampoline. Relocate both exits.
+    memcpy(p, original + 1, 16 * sizeof *p);
+    p[4]  = 0x91403108; // add x8, x8, #0xc, lsl #12
+    p[5]  = 0xf9461915; // ldr x21, [x8, #0xc30]
+    p[9]  = original[10] + 0x20; // b.eq done
+    p[11] = original[12] + 0x20; // cbz x9, done
+    p[12] = 0xf949cd19; // ldr x25, [x8, #0x1398]
+    p[16] = 0xb4000008u | (uint32_t)((done - (start + 16 * 4)) / 4 << 5); // cbz x8, done
+    for (size_t i = 0; i < sizeof pair / sizeof pair[0]; ++i)
+        *(uint32_t *)(m->base + pair[i].offset) = pair[i].after;
+    LOG("ER cutscene: single and paired object guards active");
+}
+
 static void window_apply(module_t *m) {
     if (strcmp(m->name, "main") || m->nro || render_cfg_row(m->build_id)) return;
     elden_resolution(m);
     elden_timing(m);
     elden_pool_trial(m);
+    elden_cutscene_guard(m);
     const char *e = getenv("DM_WINDOW_SIZE");
     static const struct { const char *build; uint64_t wfn, hfn; unsigned w, h; } rows[] = DM_GAME_WINDOW_FN;
     int r = -1, own = !e || !*e || !strcmp(e, "original");

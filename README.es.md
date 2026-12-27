@@ -6,7 +6,7 @@
 forma nativa en Linux ARM con un solo AppImage.<br>
 Un fork de <a href="https://github.com/Link-248/asterwake">Link-248/asterwake</a> hecho por RedVorteX-TV.</p>
 
-<p align="center"><b><a href="https://github.com/RedVorteX-TV/vortex-asterwake/releases/tag/Asterwake-armada-1.0.13">Descargar VorteX Asterwake 1.0.13 (AppImage)</a></b> ·
+<p align="center"><b><a href="https://github.com/RedVorteX-TV/vortex-asterwake/releases/tag/Asterwake-armada-1.0.14">Descargar VorteX Asterwake 1.0.14 (AppImage)</a></b> ·
 <a href="#instalación">Instalación</a> · <a href="#qué-añade-este-fork">Qué añade este fork</a> · <a href="linux/ODIN.md">Compilar en la Odin</a> ·
 <a href="https://github.com/RedVorteX-TV/vortex-asterwake/releases">Todas las versiones</a> · <a href="README.md">English</a></p>
 
@@ -31,7 +31,7 @@ Mesa Turnip). Sigue al original: cada versión nueva del original se fusiona aqu
 **Necesitas** una AYN Odin 3 con ArmadaOS (otras portátiles Snapdragon con Linux de escritorio y Turnip pueden
 funcionar, sin probar) y tu propio dump del juego en un archivo `.nup`.
 
-1. Descarga `Asterwake-aarch64.AppImage` de la [release](https://github.com/RedVorteX-TV/vortex-asterwake/releases/tag/Asterwake-armada-1.0.13),
+1. Descarga `Asterwake-aarch64.AppImage` de la [release](https://github.com/RedVorteX-TV/vortex-asterwake/releases/tag/Asterwake-armada-1.0.14),
    ponlo en `~/Games/` y dale permiso de ejecución (`chmod +x ~/Games/Asterwake-aarch64.AppImage`).
 2. Ábrelo desde el modo escritorio. La primera vez, pulsa **Fix the white screen** (te pide la contraseña una vez; mira
    [más abajo](#qué-añade-este-fork)).
@@ -63,12 +63,14 @@ preparar cada juego.
 - Si el nombre de un archivo no lleva el title ID, se saca de la cabecera del NUP.
 - El mando virtual de Steam Input se detecta también fuera de Steam.
 
-**Elden Ring Tarnished Edition (experimental, nuevo en la 1.0.13)**
+**Elden Ring Tarnished Edition (experimental)**
 
 - El perfil y los arreglos del renderizado de [0xm3trix/elden-native](https://github.com/0xm3trix/elden-native) (hasta la
   0.23), en ArmadaOS: archivos de shaders Kraken para Prepare, arreglos para Turnip y teclado en pantalla para el nombre del personaje.
 - **Imagen 3D completa y centrada**: el sustituto del DLSS lee la zona que el juego renderiza de verdad (la escala dinámica
   del original salía cortada y ampliada). **Resolución 3D** al 50 % (960×540, por defecto), 62,5, 75, 87,5 o 100 % de 1080p en los ajustes del juego.
+- **Salida a 720p** (nuevo en la 1.0.14): la escena y el reescalador a 1280×720, algo menos nítido. Con los 24 envíos a la GPU, ahora por
+  defecto, nuestra prueba a 60 FPS sin límite pasó de 48,4 a 52,7 FPS.
 - **FPS**: 30, *60 FPS limitado a 40* (40 estables) o 60 experimental.
 - **[Vela](https://github.com/zrprod9-cmyk/vela) en la NPU** (necesita el plugin de Decky Vela con su paquete NPU):
   - *Upscaler: FSR 4 (Vela, NPU)*: la red FSR 4.1.1 de AMD en lugar de GSR2, en la NPU Hexagon (unos 4 ms, sin fallos en
@@ -78,6 +80,16 @@ preparar cada juego.
     profundidad del propio Elden Ring (de su llamada al DLSS) en vez de flujo óptico estimado: unos 70-80 FPS en pantalla con el juego a 40.
   - Sin Vela: *ZeroFG frame generation (2×)*, por GPU, sin Lossless.dll.
 - Solo se admite la actualización 1.0.1 del juego. Detalles y medidas: [notas, en inglés](dm/games/0400F5802371E000/README.md).
+
+**PRAGMATA (nuevo en la 1.0.14, SIN PROBAR)**
+
+> [!WARNING]
+> PRAGMATA **no se ha ejecutado nunca en la Odin 3 con esta versión**. Puede que no arranque, que se cierre o que se vea mal. El
+> perfil carga y su programa compila; no hay nada más confirmado todavía.
+
+- Memoria, ajustes para poca RAM y tablas de shaders de [KintsugiVK/pragmata-android-lab](https://github.com/KintsugiVK/pragmata-android-lab)
+  (MIT), con las mismas opciones de FSR 4 y FrameGen de Vela que Elden Ring. Solo la actualización **v196608**. Notas:
+  [ODIN-VELA.md](dm/games/0400C76024710000/ODIN-VELA.md).
 
 **Arreglos**
 
@@ -109,13 +121,14 @@ preparar cada juego.
 
 ## Juegos
 
-El AppImage incluye todos los juegos que admite el original (13 perfiles de Switch 2) y Elden Ring Tarnished Edition. Los no probados llevan las opciones
+El AppImage incluye todos los juegos que admite el original (13 perfiles de Switch 2) más Elden Ring Tarnished Edition y PRAGMATA (sin probar). Los no probados llevan las opciones
 que se midieron con Ocarina of Time en la Odin 3.
 
 | Juego | En la Odin 3 |
 |---|---|
 | The Legend of Zelda: Ocarina of Time (`0400486024DEC000`) | Probado: 43-45 fps quieto en el Bosque Kokiri y unos 58 en la Ciudadela con límite a 60 fps; 28-29 fps de media en un paseo de 50 s con límite a 30 ([notas, en inglés](dm/games/0400486024DEC000/README.md)) |
 | ELDEN RING Tarnished Edition (`0400F5802371E000`) | Experimental, probado: 40 FPS estables (límite a 40), FSR 4 en la NPU 37,6-40 FPS, unos 70 en pantalla con el FrameGen de Vela ([notas, en inglés](dm/games/0400F5802371E000/README.md)) |
+| PRAGMATA (`0400C76024710000`) | **Sin probar**: incluido para quien quiera intentarlo, nunca ejecutado en la Odin 3 ([notas](dm/games/0400C76024710000/ODIN-VELA.md)) |
 | Mario Kart World (`0400C3F00006E000`) | Ajustado para la Odin 3 (pipelines en segundo plano, guardado de la caché) |
 | Donkey Kong Bananza, Fire Emblem Fortune's Weave, Pokémon Pokopia, Star Fox, Mario Tennis Fever, Fast Fusion, Hyrule Warriors: Age of Imprisonment, Kirby Air Riders, Super Mario Bros. Wonder (Nintendo Switch 2 Edition), Splatoon Raiders y el resto de la [tabla de juegos](dm/games/README.md#games) | Incluidos, todavía sin probar en la Odin 3 |
 
@@ -143,6 +156,9 @@ misma versión sin él; los detalles están en [ODIN.md](linux/ODIN.md#measured-
 
 ## Versiones
 
+- **[1.0.14](https://github.com/RedVorteX-TV/vortex-asterwake/releases/tag/Asterwake-armada-1.0.14)** (27-12-2026): Elden Ring a 720p y 24 envíos a la GPU, arreglo de la teselación, «Prepare» con menos
+  descarga y página *Game profiles*, copia de las partidas antes de actualizar o preparar, Mario Kart World 1.9.0 (sin jugar) y
+  **PRAGMATA, sin probar**.
 - **[1.0.13](https://github.com/RedVorteX-TV/vortex-asterwake/releases/tag/Asterwake-armada-1.0.13)** (18-12-2026): **Elden Ring Tarnished Edition** (experimental): elden-native 0.23,
   opciones de resolución 3D, modo de 40 FPS, FSR 4 de Vela en la NPU, FrameGen de Vela con los vectores del juego y ZeroFG.
   Las versiones 1.0.2 a 1.0.12 fueron compilaciones de prueba y no se publicaron.

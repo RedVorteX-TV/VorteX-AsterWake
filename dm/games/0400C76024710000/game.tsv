@@ -24,12 +24,18 @@ romfs_marker	re_chunk_000.pak
 zip_store	.pak:.metallib
 
 # ---- Memory ----
-# the NPDM declares 20 MB of system resource (virtual address memory) and main sets a heap: a 5 GB block with a large alias region; the heap check sizes the heap region from the heap the game asks for
-mem_reserve	0x140000000
-mem_alias	0x118000000
+# 64 GiB alias region, as the game asks for: its two reservations in nnMain (32 GiB + 6.27 GiB) do not fit the 4.38 GiB one of the iPhone layout this profile had
+# (from KintsugiVK/pragmata-android-lab, which runs the game on a Snapdragon 8 Elite phone with 12 GB)
+mem_reserve	0x1200000000
+mem_alias	0x1000000000
 mem_stack	0x10000000
 # the sdk is built for the Switch 2 (spec: Ounce): its 9 GB pool
 app_pool	0x240000000
+# Low-RAM keys (vka_lowram.h, devices of 12 GB or less; DM_VK_LOW_RAM=0 turns them off), from pragmata-android-lab. The game sizes its GPU allocator once at the start as
+# the reported total minus 2.73 GiB: with 5632 MiB reported it aborted after the first boss (nvnMemoryAllocator.cpp:3629). Never below 6656
+low_ram_place_part_mb	256
+low_ram_img_cache_max_mb	1024
+low_ram_app_pool_mb	6656
 # the NPDM declares 20 MB of system resource
 sys_resource	0x1400000
 
@@ -45,3 +51,13 @@ shader_note	PRAGMATA shaders
 depth_mode	zero
 
 # address regions: 2026-11-10, in its first 15 s in nnMain the game's regions reach alias +38.41 GB, past the profile's 4.38 GB alias region, the iPhone layout: the request returning to main+0x12de5a4 takes 32.00 GB: a smaller one works only if its allocator places nothing by fixed offsets; the request returning to main+0x14cda60 takes 6.27 GB: a smaller one works only if its allocator places nothing by fixed offsets (docs/reference/memory.md, Virtual address memory and the alias region) (rewrite 6d87e4dc95ee)
+
+# The game steps by real elapsed time (pragmata-android-lab: full speed at 30 fps), so the host's frame limit is safe
+fps_limit	60
+
+# Game window options (launcher_core.profile_options; linux/appimage/AppRun NX_VELA_*, vka_dlss.c). The same code as Elden Ring's, first try here: see ODIN-VELA.md
+option	DM_ZEROFG	ZeroFG frame generation (2×)	One made-up frame between two of the game's, drawn in Vulkan with ZeroFG's own shaders: no Lossless.dll needed. Best with a steady 30 FPS. Costs GPU time and adds some latency	restart
+option	NX_VELA_SR	Upscaler: FSR 4 (Vela, NPU)	AMD's FSR 4.1.1 network through Vela's provider in place of GSR2: sharper and steadier. With Vela's NPU package the network runs on the NPU (about 4 ms), else on the GPU	restart	value=fsr4
+option	NX_VELA_SR	Upscaler: FSR 4 Fast (Vela)	AMD's lighter FSR 4.1.2 Lite network through Vela's provider in place of GSR2 (always on the GPU: Vela's NPU package no longer has the Lite daemon, so FSR 4 with the NPU is faster)	restart	value=fsr4fast
+option	DM_VK_VELA_OUT	FSR 4 at 900p (faster)	With the FSR 4 upscaler: the network draws 1600x900 instead of 1920x1080 (on the NPU too), then the picture is scaled to the screen. A little softer	restart	value=900
+option	NX_VELA_FG	Vela FrameGen (NPU) with the game's motion vectors	One made-up frame between two of the game's, made by Vela on the NPU from the game's own motion vectors and depth (needs Vela's Decky plugin with the NPU package). Turns ZeroFG off. Best with a steady 30 FPS cap	restart

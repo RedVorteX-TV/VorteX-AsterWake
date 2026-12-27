@@ -13,7 +13,8 @@ Odin (previsto para el 28 de diciembre). El objetivo es dejar la AppImage lista 
 1. `git status` y `git log origin/elden-ring..elden-ring`: si en la Odin hay trabajo de `elden-ring` sin subir, no lo pierdas; pásalo a esta rama con merge o cherry-pick.
 2. `git fetch origin && git switch pragmata-vela`.
 3. `NX_SOURCE_URL=https://github.com/RedVorteX-TV/VorteX-AsterWake sh linux/appimage/odin-build-appimage.sh`
-   (sin esa variable se detiene, porque el perfil difiere del oficial). Para una prueba rápida solo con este juego, añade `0400C76024710000`; esa AppImage no lleva los demás
+   (sin esa variable se detiene, porque el perfil difiere del oficial). Si aun así pide `NX_SOURCE_URL`, es que `toolbox` no la ha pasado:
+   `toolbox run -c asterwake env NX_IN_TOOLBOX=1 NX_SOURCE_URL=https://github.com/RedVorteX-TV/VorteX-AsterWake sh linux/appimage/odin-build-appimage.sh`. Para una prueba rápida solo con este juego, añade `0400C76024710000`; esa AppImage no lleva los demás
    y sustituye a `~/Games/Asterwake-aarch64.AppImage`, así que la última compilación debe ser la completa.
 4. Comprueba que en la AppImage están `usr/bin/nxhost_0400C76024710000` y `usr/lib/vela/libawvela.so`, que el lanzador abre y que Elden Ring sigue arrancando.
 5. Comprueba qué commit y qué repo nombra `usr/share/asterwake/source`: ese commit tiene que estar subido y ser público, o «Prepare» no podrá descargarlo.

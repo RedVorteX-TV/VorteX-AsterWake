@@ -2,22 +2,23 @@
 # Prepares a game pack on aarch64 (or x86_64) Linux with the same packer the Android app and the Mac use (scripts/pack_android.py):
 # the code rewrite (Python, Capstone 5, lz4, zbic) and the Vulkan shader library (the translator's portable .NET dlls under the .NET 10
 # runtime, SPIRV-Tools' spirv-val). Everything it installs stays in one folder, no root needed.
-#   linux/tools/linux-pack.sh setup                     once: <env>/venv (Python packages), <env>/dotnet (.NET 10 runtime), the translator wrapper
+#   linux/tools/linux-pack.sh setup                     once: <env>/python and <env>/venv (Python 3.14 and its packages), <env>/dotnet (.NET 10 runtime), the translator wrapper
 #   linux/tools/linux-pack.sh lib                       optional, once per source tree: the translator as a library, so shaders use every core
 #   linux/tools/linux-pack.sh dcx                       optional: builds liber_dcx.so (Elden Ring's Kraken shader archives; packing does it when needed)
 #   linux/tools/linux-pack.sh <game.nup or dump folder> [pack_android.py options]
 #                                                       the pack goes to <title ID>-work/android-pack beside the game file (the launcher's
 #                                                       picker finds it under ~/Games); shaders take minutes (Mario Kart World: 11,603)
-# NX_PACK_ENV: the environment folder (default ~/.local/share/asterwake/packer). Needs python3 (3.12+; 3.14 builds the shader library without
-# backports.zstd), curl, spirv-val on PATH (Ubuntu/Debian: spirv-tools) and a checkout of this repository (this script's own).
-# The pins setup downloads, each checked against its hash before use (bump: the version and the hash from pypi.org/pypi/pip/<version>/json, the same tag
-# of github.com/pypa/get-pip, and the runtime's linux tar.gz in builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json). The Python
-# packages are exact versions, wheels only, not hash-checked.
-PIP_VERSION=26.3   # (only where the system Python has no ensurepip: get-pip.py installs this wheel, with no index)
-PIP_URL=https://files.pythonhosted.org/packages/07/25/ee8c38ae72d66b844ce8eb9711ba905dba21ca1a8a0c960057c41cd23337/pip-26.3-py3-none-any.whl
-PIP_SHA256=f3b60b20ffaadd4415ed7957212a38ac63fa4c5fa375bd0f4a797777940fad13
-GETPIP_URL=https://raw.githubusercontent.com/pypa/get-pip/26.3/public/get-pip.py
-GETPIP_SHA256=f7654c5589318e1d0789575b2586ce76937eb9943602adda8b15b3be3aa0dac3
+# NX_PACK_ENV: the environment folder (default ~/.local/share/asterwake/packer). Needs python3 (3.12+, for the source digest only: packing runs on the
+# environment's own Python), curl, spirv-val on PATH (Ubuntu/Debian: spirv-tools) and a checkout of this repository (this script's own).
+# The pins setup downloads, each checked against its hash before use (bump: the asset digests of github.com/astral-sh/python-build-standalone/releases, and the
+# runtime's linux tar.gz in builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json). The Python packages are exact versions, wheels only,
+# not hash-checked.
+# The environment has its own Python, never the system's: a venv of the system's Python breaks when an OS update brings a new one (its packages stay in
+# lib/python<old>: "No module named pip"), and lz4 has no wheel for a new Python for months. Bump it only to a version every one of PACKAGES has wheels for
+PYTHON_VERSION=3.14.11
+PYTHON_RELEASE=20261215
+PYTHON_ARM64_SHA256=0d5e1d3b73331d78d11d2d8653f20fb6efb1ac2fac62845cd7fdd87dc2da2758
+PYTHON_X64_SHA256=af8720bd1e0d71d84f3da6cbf0d8ac93fc1bc381e868f173c880a3f134bd0b19
 PACKAGES="capstone==5.0.9 lz4==4.4.5 zbic==1.0.1.post1"
 DOTNET_VERSION=10.0.15   # (the runtime, glibc only: Microsoft's linux-arm64 and linux-x64 archives)
 DOTNET_ARM64_SHA512=e2e8b907d9eb6c239cccf5c1fe67fd9a72c56fddccedca9ba41c8a53ff034293b335fdd9f7ab504f09bf7b3f165e0d14e34fc9ea1f06cc0e86d0dfb06d274b6a
@@ -50,15 +51,22 @@ fetch() {
   mv "$2.part" "$2"
 }
 
+# True when the environment's Python runs with its packages and pip: that the file is there says nothing, it can be a link to a system Python that changed
+venv_ok() { "$ENV/venv/bin/python" -c 'import capstone, lz4.block, zbic, pip' >/dev/null 2>&1; }
+
 setup() {
   mkdir -p "$ENV"
-  if [ ! -x "$ENV/venv/bin/python" ]; then
-    python3 -m venv "$ENV/venv" 2>/dev/null || {   # (no ensurepip, as on Ubuntu without python3-venv: the pinned pip wheel through its bootstrap script)
-      rm -rf "$ENV/venv" "$ENV/pip"; mkdir -p "$ENV/pip"
-      fetch "$GETPIP_URL" "$ENV/get-pip.py" 256 "$GETPIP_SHA256"
-      fetch "$PIP_URL" "$ENV/pip/pip-$PIP_VERSION-py3-none-any.whl" 256 "$PIP_SHA256"
-      python3 -m venv --without-pip "$ENV/venv"
-      "$ENV/venv/bin/python" "$ENV/get-pip.py" -q --no-index --find-links "$ENV/pip" "pip==$PIP_VERSION" || { rm -rf "$ENV/venv"; exit 1; }; }
+  if ! venv_ok; then
+    [ ! -e "$ENV/venv" ] || echo "the Python environment does not run here (an OS update changed the system's Python, or it is not whole): making it again"
+    rm -rf "$ENV/venv" "$ENV/pip" "$ENV/get-pip.py"
+    if ! "$ENV/python/bin/python3" -c '' 2>/dev/null || [ "$(cat "$ENV/python/.pin" 2>/dev/null)" != "$PYTHON_VERSION+$PYTHON_RELEASE" ]; then
+      a=$(rid); [ $a = arm64 ] && { h=$PYTHON_ARM64_SHA256; m=aarch64; } || { h=$PYTHON_X64_SHA256; m=x86_64; }
+      fetch "https://github.com/astral-sh/python-build-standalone/releases/download/$PYTHON_RELEASE/cpython-$PYTHON_VERSION%2B$PYTHON_RELEASE-$m-unknown-linux-gnu-install_only_stripped.tar.gz" "$ENV/python.tar.gz" 256 "$h"
+      rm -rf "$ENV/python.part"; mkdir "$ENV/python.part"; tar -xzf "$ENV/python.tar.gz" -C "$ENV/python.part" --strip-components=1; rm -f "$ENV/python.tar.gz"
+      "$ENV/python.part/bin/python3" -c '' || { rm -rf "$ENV/python.part"; echo "[RED] the pinned Python does not run on this system"; exit 1; }
+      echo "$PYTHON_VERSION+$PYTHON_RELEASE" > "$ENV/python.part/.pin"; rm -rf "$ENV/python"; mv "$ENV/python.part" "$ENV/python"
+    fi
+    "$ENV/python/bin/python3" -m venv "$ENV/venv" || { rm -rf "$ENV/venv"; echo "[RED] the Python environment was not made"; exit 1; }
   fi
   "$ENV/venv/bin/python" -m pip -q install --only-binary :all: $PACKAGES
   if [ ! -x "$ENV/dotnet/dotnet" ] || ! "$ENV/dotnet/dotnet" --list-runtimes | grep -q '^Microsoft.NETCore.App 10\.'; then
@@ -143,7 +151,8 @@ case "$1" in
   dcx) dcx ;;
   lib) lib ;;
   ""|-h|--help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//' ;;
-  *) [ -x "$ENV/venv/bin/python" ] && [ -x "$WRAP" ] || setup
+  *) if ! venv_ok || [ ! -x "$WRAP" ]; then setup; fi   # (an if, not a || list: set -e must hold in setup)
+     PATH="$ENV/venv/bin:$PATH"; export PATH   # (pack_android.py's shader steps look for python3.14 on PATH: this one, not a newer system Python)
      [ -n "$DM_ER_DCX_LIB" ] || { DM_ER_DCX_LIB=$(dcx) && export DM_ER_DCX_LIB || unset DM_ER_DCX_LIB; }
      SV=$(spirv_lib)
      if [ -n "$TREE" ] && [ -f "$XLIB" ] && [ -n "$SV" ]; then

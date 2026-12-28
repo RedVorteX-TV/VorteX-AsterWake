@@ -92,8 +92,9 @@ full-screen window no close button).
 
 `linux/tools/linux-pack.sh <game.nup or dump folder>` runs the same packer as the Android app and the Mac
 (`scripts/pack_android.py`): the code rewrite and the Vulkan shader library. `linux/tools/linux-pack.sh setup` (also run
-by the first pack) puts what it needs in `~/.local/share/asterwake/packer` with no root: a Python environment with
-Capstone 5, lz4 and zbic (pip from its bootstrap script where the system Python has no `ensurepip`), the .NET 10 runtime
+by the first pack) puts what it needs in `~/.local/share/asterwake/packer` with no root: its own Python 3.14
+(python-build-standalone, not the system's: an OS update that brings a new Python does not break it) with
+Capstone 5, lz4 and zbic, the .NET 10 runtime
 (Microsoft's archive) for the translator's portable dlls (`dm/gfx/tools/dmsh_xlate_bin`; the apphost there
 is the Mac's, so a wrapper beside the dlls, `dmsh_xlate-linux`, is what `XLATE` names), and it needs `spirv-val` on
 PATH (SPIRV-Tools). The pack goes to `<title ID>-work/android-pack` beside the game file, where the launcher's picker
@@ -115,11 +116,14 @@ Linux packer's shader build runs on about one core"). A new source tree needs `l
 the program, and its first line says which one it uses.
 
 What setup downloads is pinned at the top of `linux-pack.sh`: the .NET runtime 10.0.15 (linux-arm64 or linux-x64, glibc
-only: musl stops setup) and, without `ensurepip`, `get-pip.py` and the pip 26.3 wheel it installs with no index, each checked
+only: musl stops setup) and Python 3.14.11 (python-build-standalone 20261215, about 30 MB), each checked
 against its sha512/sha256 before use; a mismatch stops setup with a `[RED]` line and installs nothing. The Python packages
 (capstone 5.0.9, lz4 4.4.5, zbic 1.0.1.post1) are exact versions, wheels only, not hash-checked. An environment that
-already has a .NET 10 runtime keeps it (it is not checked again). To bump a pin, change the version and its hash: pip's
-from `https://pypi.org/pypi/pip/<version>/json` (and get-pip.py at the same tag of `pypa/get-pip`), .NET's from
+already has a .NET 10 runtime keeps it (it is not checked again). Every pack first checks that the environment's Python runs
+with its packages, and makes it again when it does not. (2026-12-28: ArmadaOS went from Python 3.14 to 3.15, and Prepare stopped
+with `No module named pip`: the old environment was a link to the system's Python; and lz4 had no wheel for 3.15 yet.) To bump a
+pin, change the version and its hash: Python's from the asset digests of
+`https://github.com/astral-sh/python-build-standalone/releases` (only a version all three packages have wheels for), .NET's from
 `https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json` (`lib`'s SDK 10.0.404 too: the SDK of the
 runtime's release).
 

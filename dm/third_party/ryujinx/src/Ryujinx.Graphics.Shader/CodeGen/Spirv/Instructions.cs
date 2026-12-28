@@ -1693,9 +1693,7 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
             int srcIndex = 0;
 
             SamplerDeclaration declaration = context.Samplers[texOp.GetTextureSetAndBinding()];
-            SpvInstruction image = GenerateSampledImageLoad(context, texOp, declaration, ref srcIndex);
-
-            image = context.Image(declaration.ImageType, image);
+            SpvInstruction image = GenerateQueriedImageLoad(context, texOp, declaration, ref srcIndex);
 
             SpvInstruction result = context.ImageQuerySamples(context.TypeS32(), image);
 
@@ -1709,9 +1707,7 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
             int srcIndex = 0;
 
             SamplerDeclaration declaration = context.Samplers[texOp.GetTextureSetAndBinding()];
-            SpvInstruction image = GenerateSampledImageLoad(context, texOp, declaration, ref srcIndex);
-
-            image = context.Image(declaration.ImageType, image);
+            SpvInstruction image = GenerateQueriedImageLoad(context, texOp, declaration, ref srcIndex);
 
             if (texOp.Index == 3)
             {
@@ -1991,6 +1987,13 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
                 SpvInstruction value = context.Get(AggregateType.U32, operation.GetSource(2));
                 context.FunctionCall(context.TypeVoid(), context.MeshPlaneStore, word, value);
                 return OperationResult.Invalid;
+            }
+
+            // and its load of a plane word it wrote reads the plane copy (CodeGenContext.MeshPlaneLoad)
+            if (!isStore && operation.StorageKind == StorageKind.SharedMemory && context.Properties.Mesh is { IsMesh: true } readMesh && operation.SourcesCount == 2 &&
+                operation.GetSource(0) is AstOperand { Type: OperandType.Constant } planes && planes.Value == readMesh.PlaneMemoryId)
+            {
+                return new OperationResult(AggregateType.U32, context.FunctionCall(context.TypeU32(), context.MeshPlaneLoad, context.Get(AggregateType.U32, operation.GetSource(1))));
             }
 
             if (!isStore && operation.StorageKind == StorageKind.GlobalMemoryVector)
@@ -2450,6 +2453,34 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
 
                 return context.CompositeExtract(context.GetType(swizzledResultType), vector, (SpvLiteralInteger)componentIndex);
             }
+        }
+
+        // The image a size or sample count query asks. nxnative: a query names no sampler, so its operation is not marked separate even when the texture it asks is declared as
+        // an image without one (a bindless texture other operations sample with a sampler of their own: 55 shaders of PRAGMATA). It is loaded as it is declared: as a
+        // combined image the load's type did not match, and spirv-val refused the module
+        private static SpvInstruction GenerateQueriedImageLoad(CodeGenContext context, AstTextureOperation texOp, SamplerDeclaration declaration, ref int srcIndex)
+        {
+            if (texOp.IsSeparate || !context.Properties.Textures[texOp.GetTextureSetAndBinding()].Separate)
+            {
+                return context.Image(declaration.ImageType, GenerateSampledImageLoad(context, texOp, declaration, ref srcIndex));
+            }
+
+            SpvInstruction image = declaration.Image;
+
+            if (declaration.IsIndexed)
+            {
+                image = context.AccessChain(declaration.SampledImagePointerType, image, context.Get(AggregateType.S32, texOp.GetSource(srcIndex++)));
+                MarkNonUniform(context, image);
+            }
+
+            image = context.Load(declaration.ImageType, image);
+
+            if (declaration.IsIndexed)
+            {
+                MarkNonUniform(context, image);
+            }
+
+            return image;
         }
 
         private static SpvInstruction GenerateSampledImageLoad(CodeGenContext context, AstTextureOperation texOp, SamplerDeclaration declaration, ref int srcIndex)

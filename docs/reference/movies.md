@@ -335,7 +335,7 @@ A decoder hands out as many outputs as it has slots, and while every slot is tak
 - **Symptom:** the opening cinematic is black or stalls, and the log says `[RED] movie: AVC has no SPS / PPS, no pictures`.
 - **Cause:** the SDK exposes two `nn::codec::InitializeH264Decoder` overloads without an output mode. Both take a parameter-set pointer and size. Their shared host wrappers dropped those arguments. An MP4 demuxer can pass SPS and PPS at initialization and then submit only compressed pictures.
 - **Fix:** both overloads pass the parameter sets to the existing host decoder state. The overload with a work buffer reads its final arguments as eight-byte AAPCS64 stack slots. The decoder applies those parameter sets on initialization and reset. `t_codec_video` uses the same synthetic frame with in-band parameter sets and with parameter sets provided separately to each overload.
-- **Found on:** [Hollow Knight: Silksong – Nintendo Switch 2 Edition](../../dm/games/040013C00E930000/README.md).
+- **Found on:** Hollow Knight: Silksong – Nintendo Switch 2 Edition (in Banana Native; this tree has no profile of it).
 
 ### SDK 21's `nn::codec` entry points
 

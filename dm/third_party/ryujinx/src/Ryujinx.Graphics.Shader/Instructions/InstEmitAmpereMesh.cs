@@ -39,7 +39,12 @@ namespace Ryujinx.Graphics.Shader.Instructions
         //   3 0x927 / 0xb800  task: the task memory (+4 = the mesh workgroups to launch)
         //   4 0x927 / 0xf800  mesh: the per-vertex planes (one 0x80-byte plane per output component, 32 vertices a chunk), then the per-primitive values
         //   5 0x927 / 0x8000  mesh: the primitive index bytes (4 + n t ..., n the vertices per primitive: MeshShaderInfo.PrimitiveVertices), 8-bit stores
-        //   6 0x927 / 0x8800  mesh: the counts header (byte 3 = the primitive count), 8-bit stores
+        //   6 0x927 / 0x8800  mesh: the same bytes by the word (bits 74..75 are the width here too), at any byte address. All 539 mesh programs of PRAGMATA write [RZ + 3], byte 3
+        //     being the primitive count; 6adf14e9a4100082 has no 0x8000 store and writes its indices in the words from bytes 3, 7 and 11. In a program with byte stores
+        //     only the count is taken: the word's other bytes are indices another lane may have written (the hardware's lanes store them after, together)
+        //   7 0x923 / 0xf800  mesh: a plane word this workgroup wrote, read back (5aab38bb5ba67ef7 and 28ef097c07ceb429 cull their triangles by the positions)
+        //   8 0x927 / 0xb800  mesh: the vertices once more as records, from the end of the output planes on (4fcffc73d65dc1ed, 6adf14e9a4100082, c0e44513c35d209a: the values
+        //     their 0xf800 stores write). No output takes them and no load of a mesh program reads them back: dropped
         private enum AStageWindow
         {
             None,
@@ -50,6 +55,30 @@ namespace Ryujinx.Graphics.Shader.Instructions
             VertexPlanes,
             PrimitiveIndices,
             PrimitiveHeader,
+            VertexPlanesReadBack,
+            VertexRecords,
+        }
+
+        // Whether the program has a stage memory store of this mode
+        private static bool AHasStageStore(EmitterContext context, int mode)
+        {
+            foreach (DecodedFunction function in context.Program)
+            {
+                foreach (Block block in function.Blocks)
+                {
+                    foreach (InstOp op in block.OpCodes)
+                    {
+                        AmpereOp y = new(op);
+
+                        if (y.Opcode == AStageStore && y.Bits(64, 96) == mode)
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+
+            return false;
         }
 
         // 0x923 is ISBERD in the geometry and tessellation stages (InstEmitAmpereMem.cs AIsberd): outside a task / mesh program it stays that
@@ -82,9 +111,17 @@ namespace Ryujinx.Graphics.Shader.Instructions
             int mode = x.Bits(64, 96);
             int offset = x.Bits(40, 64);
 
+            // Bits 74..75 select unsigned byte, halfword or word within the task payload
+            // (nxnative a82d66e2c). Preserve the narrow store so adjacent lanes share a word safely.
+            int width = mode & 0xc00;
+            if ((mode & ~0xc00) is 0x3000 or 0xb000 && width < 0x800)
+            {
+                mode = (mode & ~0xc00) | 0x800;
+            }
+
             AStageWindow window = load
-                ? mode switch { 0x7800 => AStageWindow.Header, 0x3800 => AStageWindow.TaskMemoryRead, 0xb800 => AStageWindow.TaskMemoryReadBack, _ => AStageWindow.None }
-                : mode switch { 0xb800 => AStageWindow.TaskMemoryWrite, 0xf800 => AStageWindow.VertexPlanes, 0x8000 => AStageWindow.PrimitiveIndices, 0x8800 => AStageWindow.PrimitiveHeader, _ => AStageWindow.None };
+                ? mode switch { 0x7800 => AStageWindow.Header, 0x3800 => AStageWindow.TaskMemoryRead, 0xb800 => AStageWindow.TaskMemoryReadBack, 0xf800 => AStageWindow.VertexPlanesReadBack, _ => AStageWindow.None }
+                : mode switch { 0xb800 when mesh.IsMesh && width == 0x800 && offset >= mesh.PlaneWords * 4 => AStageWindow.VertexRecords, 0xb800 => AStageWindow.TaskMemoryWrite, 0xf800 => AStageWindow.VertexPlanes, 0x8000 => AStageWindow.PrimitiveIndices, 0x8800 => AStageWindow.PrimitiveHeader, _ => AStageWindow.None };
 
             if (window == AStageWindow.None)
             {
@@ -97,14 +134,30 @@ namespace Ryujinx.Graphics.Shader.Instructions
             }
 
             bool taskWindow = window is AStageWindow.TaskMemoryWrite or AStageWindow.TaskMemoryReadBack;
-            bool meshWindow = window is AStageWindow.TaskMemoryRead or AStageWindow.VertexPlanes or AStageWindow.PrimitiveIndices or AStageWindow.PrimitiveHeader;
+            bool meshWindow = window is AStageWindow.TaskMemoryRead or AStageWindow.VertexPlanes or AStageWindow.PrimitiveIndices or AStageWindow.PrimitiveHeader or AStageWindow.VertexPlanesReadBack or AStageWindow.VertexRecords;
 
             if ((taskWindow && !mesh.IsTask) || (meshWindow && !mesh.IsMesh))
             {
                 throw AFail(context, $"stage memory mode 0x{mode:x} in a {(mesh.IsTask ? "task" : "mesh")} program");
             }
 
+            if (window == AStageWindow.VertexRecords)
+            {
+                return;
+            }
+
             Operand address = x.Ra == RegisterConsts.RegisterZeroIndex ? Const(offset) : context.IAdd(Register(x.Ra, RegisterType.Gpr), Const(offset));
+
+            Operand PayloadValue(Operand bits)
+            {
+                if (width == 0x800)
+                {
+                    return bits;
+                }
+
+                Operand shift = context.ShiftLeft(context.BitwiseAnd(address, Const(3)), Const(3));
+                return context.BitwiseAnd(context.ShiftRightU32(bits, shift), Const(width == 0 ? 0xff : 0xffff));
+            }
 
             switch (window)
             {
@@ -133,14 +186,14 @@ namespace Ryujinx.Graphics.Shader.Instructions
 
                         if (x.Ra == RegisterConsts.RegisterZeroIndex && offset < 4)
                         {
-                            ASet(context, x, index);
+                            ASet(context, x, PayloadValue(index));
                             return;
                         }
 
                         mesh.DeclarePayload(context.ResourceManager.Properties);
                         Operand word = context.ShiftRightU32(context.BitwiseAnd(address, Const(mesh.PayloadWords * 4 - 1)), Const(2));
                         Operand loaded = context.Load(StorageKind.SharedMemory, mesh.PayloadMemoryId, word);
-                        ASet(context, x, x.Ra == RegisterConsts.RegisterZeroIndex ? loaded : context.ConditionalSelect(context.ICompareEqual(word, Const(0)), index, loaded));
+                        ASet(context, x, PayloadValue(x.Ra == RegisterConsts.RegisterZeroIndex ? loaded : context.ConditionalSelect(context.ICompareEqual(word, Const(0)), index, loaded)));
                     }
 
                     return;
@@ -151,7 +204,15 @@ namespace Ryujinx.Graphics.Shader.Instructions
                     {
                         Operand word = context.ShiftRightU32(context.BitwiseAnd(address, Const(mesh.PayloadWords * 4 - 1)), Const(2));
                         Operand loaded = context.Load(StorageKind.SharedMemory, mesh.PayloadMemoryId, word);
-                        ASet(context, x, loaded);
+                        ASet(context, x, PayloadValue(loaded));
+                    }
+
+                    return;
+
+                case AStageWindow.VertexPlanesReadBack:
+                    if (x.Rd != RegisterConsts.RegisterZeroIndex)
+                    {
+                        ASet(context, x, context.Load(StorageKind.SharedMemory, mesh.PlaneMemoryId, context.ShiftRightU32(address, Const(2))));
                     }
 
                     return;
@@ -162,7 +223,22 @@ namespace Ryujinx.Graphics.Shader.Instructions
             switch (window)
             {
                 case AStageWindow.TaskMemoryWrite:
-                    context.Store(StorageKind.SharedMemory, mesh.PayloadMemoryId, context.ShiftRightU32(context.BitwiseAnd(address, Const(mesh.PayloadWords * 4 - 1)), Const(2)), value);
+                    Operand offsetBytes = context.BitwiseAnd(address, Const(mesh.PayloadWords * 4 - 1));
+                    Operand payloadWord = context.ShiftRightU32(offsetBytes, Const(2));
+                    if (width == 0x800)
+                    {
+                        context.Store(StorageKind.SharedMemory, mesh.PayloadMemoryId, payloadWord, value);
+                        break;
+                    }
+
+                    // SharedStoreSmallIntCas normally runs only for compute shaders.
+                    Operand shift = context.ShiftLeft(context.BitwiseAnd(offsetBytes, Const(3)), Const(3));
+                    Operand retry = Label();
+                    context.MarkLabel(retry);
+                    Operand expected = context.Load(StorageKind.SharedMemory, mesh.PayloadMemoryId, payloadWord);
+                    Operand updated = context.BitfieldInsert(expected, value, shift, Const(width == 0 ? 8 : 16));
+                    Operand found = context.AtomicCompareAndSwap(StorageKind.SharedMemory, mesh.PayloadMemoryId, payloadWord, expected, updated);
+                    context.BranchIfTrue(retry, context.ICompareNotEqual(found, expected));
                     break;
 
                 case AStageWindow.VertexPlanes:
@@ -173,6 +249,15 @@ namespace Ryujinx.Graphics.Shader.Instructions
                 default:
                     // One word per byte address (MeshShaderInfo): the byte, zero-extended
                     context.Store(StorageKind.SharedMemory, mesh.PrimitiveMemoryId, context.BitwiseAnd(address, Const(mesh.PrimitiveWords - 1)), context.BitwiseAnd(value, Const(0xff)));
+
+                    if (window == AStageWindow.PrimitiveHeader && !AHasStageStore(context, 0x8000))
+                    {
+                        for (int b = 1; b < 4; b++)
+                        {
+                            context.Store(StorageKind.SharedMemory, mesh.PrimitiveMemoryId, context.BitwiseAnd(context.IAdd(address, Const(b)), Const(mesh.PrimitiveWords - 1)),
+                                context.BitwiseAnd(context.ShiftRightU32(value, Const(8 * b)), Const(0xff)));
+                        }
+                    }
                     break;
             }
         }

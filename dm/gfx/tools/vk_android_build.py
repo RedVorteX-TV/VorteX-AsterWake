@@ -373,6 +373,7 @@ _dw = GAME.table('dual_want.tsv')   # pixel shaders a pipeline blends with outpu
 DUAL_WANT = {l.split()[0] for l in open(_dw) if l.strip() and not l.lstrip().startswith('#')} if _dw.exists() else set()
 VS_OF = collections.defaultdict(set)
 for _v, _ps in PAIRS.items():
+    if loc.get(_v, ('',))[0].startswith('ms_'): continue   # an RE Engine profile's pairs list its mesh programs beside its vertex shaders (PRAGMATA): their pixel shaders come from FACTS' "pair"
     for _p in _ps: VS_OF[_p].add(_v)
 
 STAGE = {'vs': VK['STAGE_VS'], 'hs': VK['STAGE_TCS'], 'ds': VK['STAGE_TES'], 'gs': VK['STAGE_GS'], 'ps': VK['STAGE_FS'], 'cs': VK['STAGE_CS'], 'ts': VK['STAGE_TS'], 'ms': VK['STAGE_MS']}

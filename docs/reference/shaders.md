@@ -1971,6 +1971,34 @@ Finding, keying and translating shaders (`dm/gfx/tools/shader_split.py`, `dmsh_b
 - **Fix (opt-in experiment):** `vk_android_mesh.py cache --page-index <keys>` replaces only the generated cold hint lookup with a 4 KiB page-to-pool candidate, preserving the hot helper path, all word loads/stores and the complete search. The host tables (switch DM_VK_PIDX) are not in this tree: without them the cache keeps the exact search. Missing/partial/out-of-window pages, invalid candidates and unavailable snapshots retain exact search. Candidates are range-checked; unordered or overlapping host intervals produce no candidates. Snapshots stay immutable until all recording and submitted uses retire. The four snapshot buffers do not add frames to the queue; pressure falls back without waiting. The mesh chain includes both the shader rewrite and host header contract, so sidecars require the matching APK. The design reference is [Anka Native](https://github.com/EddizEge/AnkaNative/blob/main/CHANGELOG_ANKA_NATIVE.md) (MIT); no implementation was copied. Its in-place reuse of a recording snapshot is unsuitable for this backend's partial submissions and is not used.
 - **Found on:** [Ocarina of Time](../../dm/games/0400486024DEC000/README.md), three heavy mesh modules on Adreno 830 / Qualcomm 891.14. Synthetic SPIR-V differential tests compare every output word and physical store against the original lookup, including fallback and boundary addresses; host tests cover page windows, overlap rejection and open/fence reuse under ASan/UBSan. Performance acceptance is recorded in the game note; default remains off.
 
+### Raw loads through a page table
+
+- **Symptom:** (Android and Linux, Turnip) a black picture with the sound going on while the first 3D scene loads: one compute shader or pixel shader compiles for a minute or more (`0875eb87383d3638`: 80.9 s).
+- **Cause:** every raw global memory load carries a search of the memory pool table with two loops and branches; Turnip inlines each one, and its compile time grows with the square of their number.
+- **Fix:** profile key `vk_raw_page 1` (`DM_VK_RAWPAGE`): `vka_spv_rawpage` (`vka_spvpatch.c`) replaces the lookup by one without branches, a directory of 2 MB chunks and then 4 KB pages (`vka_gmem_pages.h`, built with the pool table in `vka_draw.c` `gmem_map`). `0875eb87383d3638` then compiles in 1.8 s. No library changes: the modules are rewritten as they are created. Checked against the search with 8,000,000 random addresses (`t_android_gmem_pages.c`).
+- **Found on:** [PRAGMATA](../../dm/games/0400C76024710000/README.md).
+
+### A counter at a pushed address plus the shader's own constant
+
+- **Symptom:** (Android and Linux) the GPU hangs at the first 3D scene (`vkWaitSemaphores -4`, the device is lost); `DM_VK_CRUMBS=2` names a compute shader that starts and never ends.
+- **Cause:** the shader's atomics address `c24[18] + c1[0].z`, a buffer entry the game pushed plus an offset among the shader's own constants (NVN2 c1). For two constant bank operands the translator prefers the address bank, but c24 counted as one only for hosts that bind storage buffers from handles (`HostAddressBanks`, the Mac). Elsewhere the second operand, c1, was taken for the base: the counters of the cluster culling's work queue had no buffer, stayed 0, and its loop never saw the queue empty.
+- **Fix:** a chain change (vendored `GlobalToStorage.cs`): c1 is never the base beside c24 in Ampere code.
+- **Found on:** [PRAGMATA](../../dm/games/0400C76024710000/README.md), compute shader `251426e9d44fd558`.
+
+### Mesh programs that read their planes back, write records or write index words
+
+- **Symptom:** the models of a scene are missing, effects and lights are drawn. `not in the shader library` names mesh shaders; the build says `stage memory mode 0xf800`, or `0xb800 in a mesh program`.
+- **Cause:** three uses of the stage memory were not known. `0x923` with mode `0xf800` reads a plane word the workgroup wrote (triangle culling). `0x927` with mode `0xb800` writes the vertices again as records right after the output planes (`0x1000` for 6 planes of 128 vertices and 4 values of 64 primitives), which nothing reads. `0x8800` is a word store at any byte address: with the count at byte 3 its other bytes are triangle 0's indices, and one program has no other index store.
+- **Fix:** a chain change (vendored `InstEmitAmpereMesh.cs`, `SpirvMeshEntry.cs`): the read comes from the plane copy after a memory barrier, the records are dropped, and the word's index bytes are stored in a program without byte stores.
+- **Found on:** [PRAGMATA](../../dm/games/0400C76024710000/README.md): `5aab38bb5ba67ef7`, `28ef097c07ceb429`; `4fcffc73d65dc1ed`, `6adf14e9a4100082`, `c0e44513c35d209a`.
+
+### A size query on a texture sampled with a separate sampler
+
+- **Symptom:** the build leaves shaders out: `spirv-val failed: OpLoad Result Type … does not match Pointer …'s type` (55 shaders of PRAGMATA).
+- **Cause:** a query (`TXQ`) names no sampler, so it loaded the texture as a combined image, although the shader's other uses had declared it as an image with a sampler apart.
+- **Fix:** a chain change (vendored `Instructions.cs` `GenerateQueriedImageLoad`): the query loads the image as it is declared.
+- **Found on:** [PRAGMATA](../../dm/games/0400C76024710000/README.md).
+
 ### A game asked for a shader its library lacks (Android)
 
 - **Symptom:** (Android) draws of one program stay missing for the whole run; the log has `[RED] vk: shader <key> (program stage N) is not in the shader library` and `[shaders-missing] <key><TAB><stage>`, and `missing_shaders.tsv` in the game's temp folder lists the key.

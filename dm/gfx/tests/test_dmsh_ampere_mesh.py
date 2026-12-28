@@ -161,6 +161,47 @@ class Mesh(unittest.TestCase):
     def test_refused_mode(self):
         self.refused(program(stage(STAGE_STORE, 0x9800, rb=0)), 'stage memory mode 0x9800', stage='ms', local=[32, 1, 1], mesh=[32, 16, 128, 0, 1, 2, 3])
 
+    # PRAGMATA's culling mesh programs (5aab38bb5ba67ef7, 28ef097c07ceb429): a plane word read back, and used in another plane
+    def test_planes_read_back(self):
+        OP_FUNCTION_CALL, OP_MEMORY_BARRIER = 57, 225
+        code = program(stage(STAGE_LOAD, HEADER, rd=1), stage(STAGE_STORE, PLANES, rb=1), stage(STAGE_LOAD, PLANES, rd=2), stage(STAGE_STORE, PLANES, rb=2, imm=0x80), stage(STAGE_STORE, COUNTS, rb=RZ, imm=3))
+        (_, ops), _ = self.translate(code, stage='ms', local=[32, 1, 1], mesh=[32, 16, 128, 0, 1, 2, 3])
+        self.assertEqual(len(ops[OP_MEMORY_BARRIER]), 1)   # in the load's function: the other lanes' stores come first
+        result = [c[1] for c in ops[OP_FUNCTION_CALL] if len(c) == 4]   # type, result, function, word
+        self.assertEqual(len(result), 1)
+        self.assertGreater(sum(result[0] in words for l in ops.values() for words in l), 1)   # its value is used
+        self.refused(code, 'without room for the plane copy', stage='ms', local=[32, 1, 1], mesh=[256, 256, 128, *range(32)])
+
+    # Its vertices once more as records, from the end of the planes on (4fcffc73d65dc1ed): dropped; the same mode inside the planes stays refused
+    def test_vertex_records_dropped(self):
+        layout, area = [32, 16, 128, 0, 1, 2, 3], 4 * 0x80
+        plain = stage(STAGE_STORE, PLANES, rb=RZ) + stage(STAGE_STORE, COUNTS, rb=RZ, imm=3)
+        (_, ops), _ = self.translate(program(plain), stage='ms', local=[32, 1, 1], mesh=layout)
+        (_, more), _ = self.translate(program(plain + stage(STAGE_STORE, TASK_WRITE, rb=RZ, imm=area) + stage(STAGE_STORE, TASK_WRITE, rb=RZ, imm=area + 4)), stage='ms', local=[32, 1, 1], mesh=layout)
+        self.assertEqual(len(ops[62]), len(more[62]))   # OpStore
+        self.refused(program(stage(STAGE_STORE, TASK_WRITE, rb=0, imm=area - 4)), 'in a mesh program', stage='ms', local=[32, 1, 1], mesh=layout)
+
+    # 0x8800 stores a word: a program without byte stores writes its indices with it (6adf14e9a4100082), in the others only the count is taken
+    def test_indices_by_the_word(self):
+        layout = [32, 16, 128, 0, 1, 2, 3]
+        head = stage(STAGE_LOAD, HEADER, rd=1) + stage(STAGE_STORE, PLANES, rb=1)
+        count = stage(STAGE_STORE, COUNTS, rb=1, imm=3)
+        (_, words), _ = self.translate(program(head + count), stage='ms', local=[32, 1, 1], mesh=layout)
+        (_, both), _ = self.translate(program(head + count + stage(STAGE_STORE, INDICES, rb=RZ, imm=4)), stage='ms', local=[32, 1, 1], mesh=layout)
+        self.assertGreater(len(words[62]), len(both[62]))   # four byte stores against the count and one index
+
+    # A counter at (a buffer address the game pushed) + (an offset in the shader's own constants c1), as PRAGMATA's cluster culling 251426e9d44fd558 has its work queue's:
+    # on a host that binds no storage buffer from the driver's banks itself (ssbo_align given: Android, Linux) the buffer is the push word's, not c1's
+    def test_pushed_address_plus_own_constant(self):
+        code = b''.join(inst(*i) for i in (
+            (0x000fe40000000000, 0x0000000100067882), (0x000fca0000000a00, 0x00001c0000087ab9), (0x000fe40000000a00, 0x0040000000047ab9),   # UR6 = 1; UR8:9 = c0[0x70]; UR4:5 = c1[0]
+            (0x000fc8000f8e0004, 0x00000008060472a5), (0x000fc8000f8e023f, 0x00000009060672a4), (0x000fe2000fffe03f, 0x0000000605057290),   # UR4:5 = UR6 x UR8:9 + UR4:5
+            (0x000fe200078e00ff, 0x000000ffff130224), (0x002ea200081ee144, 0x00000001ff0109a8), EXIT))   # ATOM.ADD R1, [RZ + UR4], R0
+        r, work = self.run_jobs(code, stage='cs', local=[32, 1, 1], nvn2_cs=[4, 0, 0, 232, 4, 1, 0, 128], c1='08' + '00' * 255)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        banks = {b.get('cb_slot') for b in json.loads((work / 'k.res.json').read_text())['sbufs']}
+        self.assertIn(24, banks); self.assertNotIn(1, banks)
+
     def test_refused_window_of_the_other_stage(self):
         self.refused(program(stage(STAGE_STORE, TASK_WRITE, rb=0, imm=4)), 'in a mesh program', stage='ms', local=[32, 1, 1], mesh=[32, 16, 128, 0, 1, 2, 3])
         self.refused(program(stage(STAGE_STORE, PLANES, rb=0)), 'in a task program', stage='ts', local=[32, 1, 1], mesh=[0, 0, 64])

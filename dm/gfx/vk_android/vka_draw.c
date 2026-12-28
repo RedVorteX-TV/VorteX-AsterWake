@@ -1461,6 +1461,10 @@ static int ssbo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
     // command naming it would have (Orbitals keeps per-primitive data in a shader-code pool that only such words reach; unbound, its walls and floors were not drawn)
     if (!run && addr) { mtl_pool_need((const void *)(uintptr_t)addr, size ? size : 1, "a storage buffer address read from a uniform buffer"); run = vka_gpu_addr_run(addr, size ? size : V.sb_range, &b, &o); }
     if (!run) { VRED_ONCE("storage buffer at %#llx is not in placed guest RAM: it is not bound", (unsigned long long)addr); return 0; }
+    if (size && run < size && run < V.sb_range) {   // a Vulkan binding is one range: past the first physical discontinuity the shader reads zeros
+        static _Atomic int nr; static uint64_t seen[16]; int k = atomic_load(&nr), dup = 0; for (int q = 0; q < k && q < 16; q++) dup |= seen[q] == addr;
+        if (!dup && k < 16 && atomic_fetch_add(&nr, 1) < 16) { seen[k] = addr; VRED("storage buffer at %#llx: %llu of its %llu bytes are bound (its pages behind a sparse pool are not contiguous)", (unsigned long long)addr, (unsigned long long)run, (unsigned long long)size); }
+    }
     if (run > V.sb_range) run = V.sb_range;
     *bi = (VkDescriptorBufferInfo){b, o, run}; return 1;
 }

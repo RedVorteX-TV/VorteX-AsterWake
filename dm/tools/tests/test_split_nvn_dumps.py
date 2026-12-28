@@ -66,6 +66,15 @@ class TaskMesh(unittest.TestCase):
             ctl[0x5f] = 2; self.assertNotIn('mesh', ss.mesh_facts('m', 'ms', bytes(ctl), bytes(code), {}, set()))
         self.assertIn('neither points (1) nor triangles (3)', log.getvalue())
 
+    def test_primitive_id_precedes_generic_planes(self):
+        ctl, code = self.mesh()
+        code = bytearray(code)
+        code[0x80 + 0x35] = 1
+        self.assertEqual(ss.mesh_facts('m', 'ms', ctl, code, {}, set())['mesh'][-3:], [-1, -4, 8])
+        code[0x80 + 0x35] = 2
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertNotIn('mesh', ss.mesh_facts('m', 'ms', ctl, code, {}, set()))
+
     def test_stage_byte(self):
         ctl, code = self.mesh()
         self.assertEqual(ss.nvn2_stage(ctl, code), 'ms')

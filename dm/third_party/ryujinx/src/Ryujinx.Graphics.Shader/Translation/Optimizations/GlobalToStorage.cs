@@ -14,6 +14,9 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
 
         // A constant buffer that holds buffer addresses: the driver's (c0: storage and uniform entries) and NVN2's push constants (c24: the buffer entries a game pushes)
         // nxnative: c[24] is an address bank only for a host that binds a storage buffer from an address it reads there (IGpuAccessor.QueryHostStorageHandles)
+        // nxnative: c[1], the constants the compiler put beside the code (immediates, jump tables)
+        private const int ShaderConstantsCb = 1;
+
         private static bool IsAddressCb(GtsContext gtsContext, int slot) => slot == DriverReservedCb || (slot == PushCb && gtsContext.HostAddressBanks);
 
         enum LsMemoryType
@@ -1523,6 +1526,15 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
             // operand, the shader's own constants, was taken for the base (its first word, 8): the buffer had no slot and the shader did not load
             if (base1.Type == OperandType.ConstantBuffer && base2.Type == OperandType.ConstantBuffer &&
                 IsAddressCb(gtsContext, base1.GetCbufSlot()) && !IsAddressCb(gtsContext, base2.GetCbufSlot()))
+            {
+                return GetBaseAddressCbWithOffset(base1, src2, constOffset, handle1);
+            }
+
+            // The same for a host without HostAddressBanks (Android, Linux): c1 is the shader's own constants on every host, never an address, and a push constant word the host does
+            // bind (as a game uniform word, SBUF_UBO). PRAGMATA's cluster culling 251426e9d44fd558 counts its work queue at c24[18] + c1[0].z: based on c1 the counters had no
+            // buffer, stayed 0 and the GPU never left the queue's loop
+            if (gtsContext.Ampere && base1.Type == OperandType.ConstantBuffer && base2.Type == OperandType.ConstantBuffer &&
+                base1.GetCbufSlot() == PushCb && base2.GetCbufSlot() == ShaderConstantsCb)
             {
                 return GetBaseAddressCbWithOffset(base1, src2, constOffset, handle1);
             }

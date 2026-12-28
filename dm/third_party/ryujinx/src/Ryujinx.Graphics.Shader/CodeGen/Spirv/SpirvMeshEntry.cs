@@ -83,7 +83,7 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
             SpvInstruction pWg = context.TypePointer(StorageClass.Workgroup, tU32);
             SpvInstruction pOutF32 = context.TypePointer(StorageClass.Output, tF32), pOutVec4 = context.TypePointer(StorageClass.Output, tVec4);
 
-            SpvInstruction posVar = null, idxVar = null, cullVar = null;
+            SpvInstruction posVar = null, idxVar = null, cullVar = null, primitiveId = null;
             bool points = mesh.Points;
             bool pointSize = mesh.IsMesh && mesh.Planes.Contains(MeshShaderInfo.PointSizePlane);
             Dictionary<int, SpvInstruction> generics = new(), primGenerics = new();
@@ -129,6 +129,15 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
                     io.Add(v);
                 }
 
+                if (mesh.PrimitivePlanes.Contains(MeshShaderInfo.PrimitiveIdPlane))
+                {
+                    primitiveId = context.Variable(context.TypePointer(StorageClass.Output, context.TypeArray(tU32, U((uint)mesh.MaxPrimitives))), StorageClass.Output);
+                    context.Decorate(primitiveId, Decoration.BuiltIn, (SpvLiteralInteger)BuiltIn.PrimitiveId);
+                    context.Decorate(primitiveId, Decoration.PerPrimitiveEXT);
+                    context.AddGlobalVariable(primitiveId);
+                    io.Add(primitiveId);
+                }
+
                 idxVar = context.Variable(context.TypePointer(StorageClass.Output, context.TypeArray(points ? tU32 : tUVec3, U((uint)mesh.MaxPrimitives))), StorageClass.Output);
                 context.Decorate(idxVar, Decoration.BuiltIn, (SpvLiteralInteger)(points ? BuiltIn.PrimitivePointIndicesEXT : BuiltIn.PrimitiveTriangleIndicesEXT));
                 context.AddGlobalVariable(idxVar);
@@ -158,7 +167,7 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
             int vertexSlots = mesh.Planes.Length, primSlots = mesh.PrimitivePlanes.Length;
             int copyBytes = 4 * (mesh.MaxVertices * vertexSlots + mesh.MaxPrimitives * primSlots);
             int payloadBytes = mesh.PayloadMemoryId >= 0 ? 4 * mesh.PayloadWords : 0;
-            bool copied = mesh.IsMesh && context.HasMeshPlaneStore && SharedBytes(context) + copyBytes + payloadBytes <= MeshSharedBudget;
+            bool copied = mesh.IsMesh && (context.HasMeshPlaneStore || context.HasMeshPlaneLoad) && SharedBytes(context) + copyBytes + payloadBytes <= MeshSharedBudget;
             SpvInstruction vertexCopy = null, primCopy = null;
             if (copied && vertexSlots != 0)
             {
@@ -287,10 +296,14 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
                     });
                 }
 
-                if (!copied && primGenerics.Count != 0)
+                if (!copied && (primGenerics.Count != 0 || primitiveId != null))
                 {
                     ForEach(lid, mesh.MaxPrimitives, t =>
                     {
+                        if (primitiveId != null)
+                        {
+                            context.Store(context.AccessChain(context.TypePointer(StorageClass.Output, tU32), primitiveId, t), U(0));
+                        }
                         foreach (SpvInstruction g in primGenerics.Values)
                         {
                             context.Store(context.AccessChain(pOutVec4, g, t), init);
@@ -400,11 +413,16 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
                         }
                     });
 
-                    if (primGenerics.Count != 0)
+                    if (primGenerics.Count != 0 || primitiveId != null)
                     {
                         ForEach(lid, mesh.MaxPrimitives, t =>
                         {
                             SpvInstruction b = context.IMul(tU32, t, U((uint)primSlots));
+                            if (primitiveId != null)
+                            {
+                                SpvInstruction id = Component(primCopy, mesh.PrimitivePlanes, b, MeshShaderInfo.PrimitiveIdPlane);
+                                context.Store(context.AccessChain(context.TypePointer(StorageClass.Output, tU32), primitiveId, t), context.Bitcast(tU32, id));
+                            }
                             foreach ((int g, SpvInstruction output) in primGenerics)
                             {
                                 context.Store(context.AccessChain(pOutVec4, output, t), Vec4(primCopy, mesh.PrimitivePlanes, b, 4 + 4 * g));
@@ -491,7 +509,11 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
                         Guarded(context.LogicalNot(tBool, isVertex), () => Scatter(context.ISub(tU32, word, U((uint)mesh.PrimitiveBaseWord)), mesh.PrimitiveChunkWords, mesh.MaxPrimitives,
                             mesh.PrimitivePlanes, (t, plane) =>
                             {
-                                if (plane != MeshShaderInfo.NoOutput)
+                                if (plane == MeshShaderInfo.PrimitiveIdPlane)
+                                {
+                                    context.Store(context.AccessChain(context.TypePointer(StorageClass.Output, tU32), primitiveId, t), context.Bitcast(tU32, f));
+                                }
+                                else if (plane != MeshShaderInfo.NoOutput)
                                 {
                                     context.Store(context.AccessChain(pOutF32, primGenerics[(plane - 4) >> 2], t, U((uint)(plane & 3))), f);
                                 }
@@ -500,6 +522,48 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
                 }
 
                 context.Return();
+                context.FunctionEnd();
+            }
+
+            // A plane word read back (InstEmitAmpereMesh.cs VertexPlanesReadBack): from the plane copy, by the same word numbering; 0 outside it. The memory barrier keeps the
+            // other lanes' stores before it: the hardware's lanes store together, then load together
+            if (mesh.IsMesh && context.HasMeshPlaneLoad)
+            {
+                if (!copied)
+                {
+                    throw new NotSupportedException("mesh program that reads its output planes back, without room for the plane copy");
+                }
+
+                SpvInstruction load = context.MeshPlaneLoad;
+                context.Name(load, "mesh_plane_load");
+                context.AddFunction(load);
+                SpvInstruction word = context.FunctionParameter(tU32);
+                context.AddLabel(context.Label());
+                context.MemoryBarrier(U((uint)Scope.Workgroup), U((uint)(MemorySemanticsMask.AcquireRelease | MemorySemanticsMask.WorkgroupMemory)));
+
+                void FromCopy(SpvInstruction w, int chunkWords, int count, int slots, SpvInstruction copy)
+                {
+                    SpvInstruction rem = context.UMod(tU32, w, U((uint)chunkWords));
+                    SpvInstruction index = context.IAdd(tU32, context.IMul(tU32, context.UDiv(tU32, w, U((uint)chunkWords)), U(32)), context.BitwiseAnd(tU32, rem, U(31)));
+                    Guarded(context.ULessThan(tBool, index, U((uint)count)), () =>
+                    {
+                        context.ReturnValue(context.Load(tU32, context.AccessChain(pWg, copy, context.IAdd(tU32, context.IMul(tU32, index, U((uint)slots)), context.ShiftRightLogical(tU32, rem, U(5))))));
+                        context.AddLabel(context.Label());   // (unreachable: Guarded's branch to its merge)
+                    });
+                }
+
+                SpvInstruction inVertices = context.ULessThan(tBool, word, U((uint)mesh.PrimitiveBaseWord));
+                if (vertexCopy != null)
+                {
+                    Guarded(inVertices, () => FromCopy(word, mesh.VertexChunkWords, mesh.MaxVertices, vertexSlots, vertexCopy));
+                }
+
+                if (primCopy != null)
+                {
+                    Guarded(context.LogicalNot(tBool, inVertices), () => FromCopy(context.ISub(tU32, word, U((uint)mesh.PrimitiveBaseWord)), mesh.PrimitiveChunkWords, mesh.MaxPrimitives, primSlots, primCopy));
+                }
+
+                context.ReturnValue(U(0));
                 context.FunctionEnd();
             }
 

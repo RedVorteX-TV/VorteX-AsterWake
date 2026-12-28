@@ -21,6 +21,12 @@ Odin (previsto para el 28 de diciembre). El objetivo es dejar la AppImage lista 
 
 **Cuando esté el juego:** el orden de prueba de más abajo.
 
+## Estado (2026-12-28)
+
+- Prepare completo en la Odin: 36.779 shaders encontrados (DLC incluido), 36.715 correctos. Fallan 64: 55 en spirv-val (`OpLoad Result Type`) y 9 sin traducir (mesh).
+- Primer arranque: llega a 60 FPS con la pantalla en negro, y pulsar A no lo salta. En el log: `movie: AVC has no SPS / PPS, no pictures` y `nn::codec H.264 … could not decode a packet`.
+  Siguiente paso: por qué `Initialize` de H.264 (`dm/host/hle_codec_video.c`) no recibe los parámetros. También `virtual pool …: aliasing physical pool pages is not yet on Android`.
+
 ## Qué cambia
 
 - `game.tsv`: región de alias de 64 GiB (la anterior, de iPhone, era de 4,38 GiB y el juego reserva 38,41 GiB), claves para 12 GB o menos

@@ -1830,7 +1830,7 @@ fail:
 // device address where a pool holds the page, zeros where none does (vka_gmem_pages.h; t_android_gmem_pages compares both over random pools).
 // A malloc'd copy (*out_nw words; *fns the functions rewritten); NULL with err empty when the module has none, NULL with the reason in err when it cannot be made. A
 // function of another shape (the store and atomic helpers, the 16-byte load) is left as it is: the pool table is still there for it
-enum { RP_NC = 12, RP_BitwiseOr = 197 };
+enum { RP_NC = 14, RP_BitwiseOr = 197 };
 typedef struct { size_t a, e, body; uint32_t pptr, vty, mem[RL_MAXMEM], nmem, tb, tp, c0, n, pt[2], par[2], ret; } rp_fn;
 static int rp_match(const rl_mod *m, size_t a, size_t e, rp_fn *f) {
     const uint32_t *w = m->w; uint32_t ncu = 0, nst = 0, ptr = 0;
@@ -1861,18 +1861,19 @@ static uint32_t rp_table(vec_t *o, uint32_t *nb, const rp_fn *f, uint32_t u32, u
 }
 static int rp_emit(vec_t *o, uint32_t *nb, const rp_fn *f, const rl_ids *t, const uint32_t c[RP_NC]) {
     uint32_t r[4], l0 = (*nb)++;
-    enum { C0, C1, C2, C3, C4, C11, C12, C21, C4095, CH0, CHZ, CDIR };   // c's places
+    enum { C0, C1, C2, C3, C4, C11, C12, C21, C4095, CH0, CHZ, CDIR, C5, CH1 };   // c's places
     RE(RLI(2, OpLabel), l0);
     uint32_t lo = rl_as_u32(o, nb, t, f->pt[0], f->par[0]), hi = lo ? rl_as_u32(o, nb, t, f->pt[1], f->par[1]) : 0;
     if (!hi) return 0;
     uint32_t dm = rp_table(o, nb, f, t->u32, c[CH0]); if (!dm) return 0;   // the directory's mask
+    uint32_t km = rp_table(o, nb, f, t->u32, c[CH1]); if (!km) return 0;   // and what a 128 GiB window moves its chunks by
     for (uint32_t k = 0; k < 4; k++) r[k] = c[C0];
     for (uint32_t k = 0; k < f->n; k++) {
         uint32_t x = lo, y = hi, a, b;
         if (k) { uint32_t s = (*nb)++; RE(RLI(5, RL_IMul), t->u32, s, c[k], c[C4]); if (!rl_add(o, nb, t, lo, hi, s, 0, &x, &y)) return 0; }
-        uint32_t ch = (*nb)++, sl = (*nb)++, s4 = (*nb)++, e0 = (*nb)++, e1 = (*nb)++, e2 = (*nb)++, e3 = (*nb)++; a = (*nb)++; b = (*nb)++;
+        uint32_t ch = (*nb)++, wn = (*nb)++, wk = (*nb)++, cw = (*nb)++, sl = (*nb)++, s4 = (*nb)++, e0 = (*nb)++, e1 = (*nb)++, e2 = (*nb)++, e3 = (*nb)++; a = (*nb)++; b = (*nb)++;
         RE(RLI(5, PF_ShiftLeftLogical), t->u32, a, y, c[C11], RLI(5, PF_ShiftRightLogical), t->u32, b, x, c[C21], RLI(5, RP_BitwiseOr), t->u32, ch, a, b,
-           RLI(5, RL_BitwiseAnd), t->u32, sl, ch, dm, RLI(5, PF_ShiftLeftLogical), t->u32, s4, sl, c[C2], RLI(5, OpIAdd), t->u32, e0, s4, c[CDIR],
+           RLI(5, PF_ShiftRightLogical), t->u32, wn, y, c[C5], RLI(5, RL_IMul), t->u32, wk, wn, km, RLI(5, OpIAdd), t->u32, cw, ch, wk, RLI(5, RL_BitwiseAnd), t->u32, sl, cw, dm, RLI(5, PF_ShiftLeftLogical), t->u32, s4, sl, c[C2], RLI(5, OpIAdd), t->u32, e0, s4, c[CDIR],
            RLI(5, OpIAdd), t->u32, e1, e0, c[C1], RLI(5, OpIAdd), t->u32, e2, e0, c[C2], RLI(5, OpIAdd), t->u32, e3, e0, c[C3]);
         uint32_t tag = rp_table(o, nb, f, t->u32, e0), base = rp_table(o, nb, f, t->u32, e1), pm = rp_table(o, nb, f, t->u32, e2), om = rp_table(o, nb, f, t->u32, e3);
         if (!om) return 0;
@@ -1934,7 +1935,7 @@ uint32_t *vka_spv_rawpage(const uint32_t *w, size_t nw, uint32_t head, size_t *o
     for (size_t i = 5; i < nw;) {
         uint32_t op = w[i] & 0xffff, len = w[i] >> 16; int j = 0;
         if (i == m.first_fn) {
-            const uint32_t cv[RP_NC] = {0, 1, 2, 3, 4, 11, 12, 21, 4095, head, head + 2, head + 4};
+            const uint32_t cv[RP_NC] = {0, 1, 2, 3, 4, 11, 12, 21, 4095, head, head + 2, head + 4, 5, head + 1};
             for (int k = 0; k < RP_NC; k++) E(RLI(4, OpConstant), t.u32, c[k], cv[k]);
         }
         while (j < nf && f[j].a != i) j++;

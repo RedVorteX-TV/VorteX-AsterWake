@@ -938,11 +938,16 @@ def retype_outputs(m, locs):
 DEC_PER_PRIMITIVE, CAP_MESH_SHADING = 5271, 5283   # PerPrimitiveEXT, MeshShadingEXT (SPV_EXT_mesh_shader)
 
 
+PRIMITIVE_ID, BUILTIN_PRIMITIVE_ID = -1, 7   # (per_primitive_inputs' locs: the primitive ID, beside the generic locations)
+
+
 def per_primitive_inputs(m, locs):
     """The inputs of a pixel shader that a mesh program writes per primitive (shader_split.py mesh_facts: the flat inputs of the mesh's pixel shader): Vulkan matches a
     PerPrimitiveEXT mesh output only with an input decorated the same, so each such input gets PerPrimitiveEXT, and the module the capability and extension. Done only for a
     shader drawn with mesh programs alone (vk_android_build.py MESH_PRIM): it is not valid in a vertex pipeline any more. → the locations decorated"""
     ins = m.io(SC_INPUT)
+    pid = m.builtin_var(SC_INPUT, BUILTIN_PRIMITIVE_ID) if PRIMITIVE_ID in locs else None
+    if pid and pid[0] and pid[1] is None: ins[PRIMITIVE_ID] = (pid[0], None)   # gl_PrimitiveID of a mesh pipeline: what the mesh program writes, decorated as its other per-primitive values
     done = sorted(l for l in locs if l in ins)
     if not done: return []
     at = next(k for k, y in enumerate(m.ins) if y[0] & 0xffff == OP_DECORATE)

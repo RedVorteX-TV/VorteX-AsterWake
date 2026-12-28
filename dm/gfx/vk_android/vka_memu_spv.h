@@ -11,6 +11,7 @@
 // What a task or mesh module of the library is, read from the module itself (the translator's SpirvMeshEntry.cs forms). Words: what one vertex or primitive takes in
 // the arena. A vertex: position x, y, z, w, then the point size (points), then 4 words per per-vertex location in vloc order. A primitive: its indices (3, or 1 for
 // a point), then the cull word (points), then 4 words per per-primitive location in ploc order; an indexed draw's primitive is its 3 indices only
+enum { VKA_MEMU_PID_LOC = 31 };   // where a mesh program's primitive ID goes from the generated vertex shader to the pixel shader (vka_memu_fs_flat)
 typedef struct {
     int task;                       // 1 task (TaskEXT), 0 mesh (MeshEXT)
     uint32_t local[3], threads;     // the workgroup
@@ -20,6 +21,7 @@ typedef struct {
     int point_size, cull;           // mesh: the per-vertex block has PointSize; the CullPrimitiveEXT array is there
     uint8_t vloc[32], ploc[32];     // mesh: the per-vertex and per-primitive generic locations, in arena order (ascending)
     int nvloc, nploc;
+    int prim_id;                    // mesh: it writes PrimitiveId: the last of ploc, at VKA_MEMU_PID_LOC, one uint (its other three words unused)
     uint32_t vw, pw;                // mesh: words per vertex, words per primitive (the expanded form's)
     int indexed;                    // mesh: drawn as indexed triangles (triangles without per-primitive values); else expanded (each corner a vertex of its own)
 } vka_memu_layout;
@@ -67,7 +69,7 @@ static inline int vka_memu_soa_fits(const vka_memu_layout *L, uint32_t cap, uint
     return top < 0xffffffffull && top <= (uint64_t)max_index;
 }
 // A pixel shader of per-primitive inputs (PerPrimitiveEXT, made Flat by the library build) for a vertex pipeline: the decoration, MeshShadingEXT and SPV_EXT_mesh_shader
-// dropped, every such input flat. malloc'd (*out_nw words); NULL with err empty when the module has none
+// dropped, every such input flat; a PrimitiveId so decorated is read at VKA_MEMU_PID_LOC. malloc'd (*out_nw words); NULL with err empty when the module has none
 uint32_t *vka_memu_fs_flat(const uint32_t *w, size_t nw, size_t *out_nw, char *err, size_t errn);
 // The locations a mesh layout's vertex shader (vka_memu_vs) writes: bit L for location L (per-vertex and per-primitive ones)
 uint64_t vka_memu_vs_locs(const vka_memu_layout *L);

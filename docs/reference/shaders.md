@@ -1976,6 +1976,7 @@ Finding, keying and translating shaders (`dm/gfx/tools/shader_split.py`, `dmsh_b
 - **Symptom:** (Android and Linux, Turnip) a black picture with the sound going on while the first 3D scene loads: one compute shader or pixel shader compiles for a minute or more (`0875eb87383d3638`: 80.9 s).
 - **Cause:** every raw global memory load carries a search of the memory pool table with two loops and branches; Turnip inlines each one, and its compile time grows with the square of their number.
 - **Fix:** profile key `vk_raw_page 1` (`DM_VK_RAWPAGE`): `vka_spv_rawpage` (`vka_spvpatch.c`) replaces the lookup by one without branches, a directory of 2 MB chunks and then 4 KB pages (`vka_gmem_pages.h`, built with the pool table in `vka_draw.c` `gmem_map`). `0875eb87383d3638` then compiles in 1.8 s. No library changes: the modules are rewritten as they are created. Checked against the search with 8,000,000 random addresses (`t_android_gmem_pages.c`).
+  - Two chunks of memory 128 GiB or more apart can want the same directory entry, and one then reads the other's data (the queue of `251426e9d44fd558` emptied wrongly and the GPU hung at a later scene; the replay counts such chunks in a red line). The build tries a few window steps, which move the 128 GiB windows against each other, until no two chunks share an entry.
 - **Found on:** [PRAGMATA](../../dm/games/0400C76024710000/README.md).
 
 ### A counter at a pushed address plus the shader's own constant

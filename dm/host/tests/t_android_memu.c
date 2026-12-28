@@ -304,7 +304,11 @@ int main(void) {
     CHECK(rec[VKA_MEMU_R_VSTRIDE] == 32 * 5 + 32 * 6 && rec[VKA_MEMU_R_VSTRIDE] == rec[VKA_MEMU_R_PSTRIDE] && rec[VKA_MEMU_R_DRAWV] == 32 && (rec[VKA_MEMU_R_FLAGS] & VKA_MEMU_F_INTERLEAVED), "interleaved record words");
     CHECK(vka_memu_layout_of(MEMU_TASK, sizeof MEMU_TASK / 4, &L, err, sizeof err) && L.task && L.payload_words == 8, "task layout (%s)", err);
     CHECK(!vka_memu_layout_of(MEMU_FS_PRIM, sizeof MEMU_FS_PRIM / 4, &L, err, sizeof err), "a pixel shader is no task or mesh module");
+    CHECK(vka_memu_layout_of(MEMU_MESH_PID, sizeof MEMU_MESH_PID / 4, &L, err, sizeof err) && L.prim_id && L.nploc == 1 && L.ploc[0] == VKA_MEMU_PID_LOC && !L.indexed && L.pw == 7,
+          "a mesh that writes its primitive ID: expanded, the ID the last per-primitive value (%s; nploc %d idx %d pw %u)", err, L.nploc, L.indexed, L.pw);
+    CHECK(vka_memu_vs_locs(&L) == (1ull << 0 | 1ull << 2 | 1ull << VKA_MEMU_PID_LOC), "its vertex shader writes locations 0, 2 and the ID's");
     // The conversions
+    convert(MEMU_MESH_PID, sizeof MEMU_MESH_PID / 4, 0, "mesh_pid", &L);
     convert(MEMU_MESH_TRI, sizeof MEMU_MESH_TRI / 4, 0, "mesh_tri", &L);
     convert(MEMU_MESH_PTS, sizeof MEMU_MESH_PTS / 4, 0, "mesh_pts", &L);
     convert(MEMU_TASK, sizeof MEMU_TASK / 4, 0, "task", &L);
@@ -346,6 +350,12 @@ int main(void) {
         uint32_t *o = vka_memu_fs_flat(MEMU_FS_PRIM, sizeof MEMU_FS_PRIM / 4, &on, err, sizeof err);
         CHECK(o && count_dec(o, on, 5271) == 0 && count_dec(o, on, 14) == 1 && count_op(o, on, 10) == 0, "per-primitive input made flat, the extension dropped (%s)", err);
         if (o) CHECK(validate(o, on, "fs_flat"), "flat pixel shader valid");
+        free(o);
+        o = vka_memu_fs_flat(MEMU_FS_PID, sizeof MEMU_FS_PID / 4, &on, err, sizeof err);
+        uint64_t in = 0;
+        CHECK(o && count_dec(o, on, 5271) == 0 && count_dec(o, on, 14) == 1 && count_dec(o, on, 11) == 0, "the mesh's primitive ID read as a flat input, no built-in left (%s)", err);
+        CHECK(o && vka_memu_fs_input_locs(o, on, &in) && in == (1ull << 0 | 1ull << VKA_MEMU_PID_LOC), "at the location the generated vertex shader writes it (%#llx)", (unsigned long long)in);
+        if (o) CHECK(validate(o, on, "fs_pid"), "pixel shader of a primitive ID valid");
         free(o);
         o = vka_memu_fs_flat(MEMU_MESH_TRI, sizeof MEMU_MESH_TRI / 4, &on, err, sizeof err);
         CHECK(!o && !err[0], "a module without per-primitive inputs: nothing to do");

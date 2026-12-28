@@ -501,6 +501,15 @@ class Rewrites(unittest.TestCase):
             self.assertIn('PerPrimitiveEXT', text); self.assertIn('StorageBuffer', text); self.assertNotIn('BufferBlock', text)
         self.assertEqual(spv.per_primitive_inputs(self.module(MESH_FS), {3}), [])   # no such input: unchanged
 
+    def test_per_primitive_id(self):
+        # a pixel shader that reads the primitive ID its mesh program writes (-4 in the answer table: PRIMITIVE_ID), beside or without a generic per-primitive input
+        text = (REPO / 'dm/host/tests/memu/fs_pid.spvasm').read_text().replace('               OpDecorate %in1 PerPrimitiveEXT\n', '')
+        m = self.module(text)
+        self.assertEqual(spv.per_primitive_inputs(m, {spv.PRIMITIVE_ID}), [spv.PRIMITIVE_ID])
+        self.assertIn('PerPrimitiveEXT', self.valid(m) or 'PerPrimitiveEXT')
+        self.assertEqual(spv.per_primitive_inputs(self.module(text), {5}), [])   # the draw's own primitive number: unchanged
+        self.assertEqual(spv.per_primitive_inputs(self.module(MESH_FS), {spv.PRIMITIVE_ID}), [])   # a shader without one
+
     def test_scale_identity(self):
         # the translator's TexelFetchScale (compute form) and TextureSizeUnscale (|scale|) called from main, and a look-alike that compares another support member
         m = self.module(SCALE_CS)

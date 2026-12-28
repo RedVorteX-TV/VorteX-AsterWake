@@ -273,6 +273,18 @@ class MarioKartWorldOptional(unittest.TestCase):
         self.assertLessEqual(pa.optional_keys(g), pa.map_keys(d / 'shader_map.tsv'))
 
 
+class PragmataWithoutDlc(unittest.TestCase):
+    """PRAGMATA's map holds the shaders of its add-on (re_dlc_000.pak): a dump without the DLC lacks exactly those, and Prepare goes on without them"""
+
+    def test_profile(self):
+        d = REPO / 'dm/games/0400C76024710000'
+        g = Profile('main', {}); g.dir = d
+        with open(d / 'shader_map.tsv', encoding='utf-8') as f:
+            dlc = {c[3] for c in (l.rstrip('\n').split('\t') for l in f) if len(c) > 4 and c[4].startswith('/aoc/')}
+        self.assertEqual(len(dlc), 130)
+        self.assertEqual(pa.optional_keys(g), dlc)
+
+
 class SplitForwardsJobs(unittest.TestCase):
     """pack_android.py split_shaders forwards -J to shader_split.py as J (#482)"""
 

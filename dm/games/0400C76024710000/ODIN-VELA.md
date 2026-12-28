@@ -23,7 +23,7 @@ Odin (previsto para el 28 de diciembre). El objetivo es dejar la AppImage lista 
 
 ## Estado (2026-12-28)
 
-Por dónde seguir, qué se ha descartado y cómo medir: [SEGUIR.md](SEGUIR.md).
+Por dónde seguir para ganar FPS, qué se ha descartado y cómo medir: [RENDIMIENTO.md](RENDIMIENTO.md).
 
 Probado en la Odin 3 (Turnip, Mesa 26.3.1), sin FSR 4 ni FrameGen: vídeo inicial, título, menús, partida nueva, introducción y las primeras salas de la
 estación, unos 4 minutos andando sin cuelgues. Título a 60 FPS; andando, 20-26. Sin probar: combates, el resto del juego, FSR 4 y FrameGen de Vela.

@@ -1822,6 +1822,141 @@ fail:
 #undef E
 #undef FAIL
 }
+// vka_spv_rawpage: the one-word raw global memory loads of a module (vk_android_spv.py cache_raw_loads' functions uvec4 F(int lo, int hi): n words from an address the
+// shader loaded from memory) read through the page table the host puts after the pool table (vka_gmem_pages.h), in one straight block. The functions keep the entry of the
+// last access in six Private words, with a loop that searches the table for any other address. The driver inlines every call: 437 in one of PRAGMATA's pixel shaders. Turnip's
+// register allocator then merges the six words' values through some 3,000 blocks in quadratic time: 81 s for that one pipeline, 1.4 s without branches, and
+// a quarter of the game's 36,715 shaders make such calls (docs/reference/shaders.md, Raw loads through a page table). The words are the ones the function gives: the page's
+// device address where a pool holds the page, zeros where none does (vka_gmem_pages.h; t_android_gmem_pages compares both over random pools).
+// A malloc'd copy (*out_nw words; *fns the functions rewritten); NULL with err empty when the module has none, NULL with the reason in err when it cannot be made. A
+// function of another shape (the store and atomic helpers, the 16-byte load) is left as it is: the pool table is still there for it
+enum { RP_NC = 12, RP_BitwiseOr = 197 };
+typedef struct { size_t a, e, body; uint32_t pptr, vty, mem[RL_MAXMEM], nmem, tb, tp, c0, n, pt[2], par[2], ret; } rp_fn;
+static int rp_match(const rl_mod *m, size_t a, size_t e, rp_fn *f) {
+    const uint32_t *w = m->w; uint32_t ncu = 0, nst = 0, ptr = 0;
+    memset(f, 0, sizeof *f); f->a = a; f->e = e;
+    if ((w[a] >> 16) < 5 || !rl_v4u(m, w[a + 1]) || rl_params(m, a, e, f->pt, &f->body) != 2 || !rl_i32(m, f->pt[0]) || !rl_i32(m, f->pt[1])) return 0;
+    f->ret = w[a + 1];
+    { size_t p = a + (w[a] >> 16); f->par[0] = w[p + 2]; p += w[p] >> 16; f->par[1] = w[p + 2]; }
+    for (size_t i = f->body; i < e; i += w[i] >> 16) {
+        uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
+        if (op == OpFunctionCall || op == OpCopyMemory || op == OpCopyMemorySized || op == OpImageWrite || (op >= RL_AtomicLoad && op <= RL_AtomicXor) || op == RL_ControlBarrier || op == RL_MemoryBarrier || op == OpKill) return 0;
+        if (op == OpStore) { if (len < 3 || rl_gvar(m, w[i + 1]) != SCPrivate || !rl_u32(m, rl_pointee(m, rl_w(m, w[i + 1], 1), SCPrivate))) return 0; nst++; }
+        else if (op == OpConvertUToPtr) { ncu++; ptr = w[i + 2]; f->pptr = w[i + 1]; }
+        else if (op == OpLoad && len >= 4 && w[i + 3] == ptr && ptr) {
+            f->vty = w[i + 1]; f->nmem = len - 4; if (f->nmem > RL_MAXMEM) return 0;
+            memcpy(f->mem, w + i + 4, f->nmem * 4);
+        } else if (op == OpAccessChain && len == 6) {
+            uint32_t sc = rl_gvar(m, w[i + 3]);
+            if ((sc != SCUniform && sc != SCStorageBuffer) || (f->tb && f->tb != w[i + 3])) return 0;
+            f->tb = w[i + 3]; f->tp = w[i + 1]; f->c0 = w[i + 4];
+        }
+    }
+    // one access a word where the kept entry holds them, and the search's one
+    f->n = ncu - 1;
+    return nst == 6 && ncu >= 2 && ncu <= 5 && f->tb && f->vty && rl_i32(m, f->vty) && rl_pointee(m, f->pptr, SCPhysicalStorageBuffer) == f->vty && rl_u32(m, rl_pointee(m, f->tp, rl_gvar(m, f->tb)));
+}
+static uint32_t rp_table(vec_t *o, uint32_t *nb, const rp_fn *f, uint32_t u32, uint32_t idx) {   // the table's word idx
+    uint32_t p = (*nb)++, x = (*nb)++; RE(RLI(6, OpAccessChain), f->tp, p, f->tb, f->c0, idx, RLI(4, OpLoad), u32, x, p); return x;
+}
+static int rp_emit(vec_t *o, uint32_t *nb, const rp_fn *f, const rl_ids *t, const uint32_t c[RP_NC]) {
+    uint32_t r[4], l0 = (*nb)++;
+    enum { C0, C1, C2, C3, C4, C11, C12, C21, C4095, CH0, CHZ, CDIR };   // c's places
+    RE(RLI(2, OpLabel), l0);
+    uint32_t lo = rl_as_u32(o, nb, t, f->pt[0], f->par[0]), hi = lo ? rl_as_u32(o, nb, t, f->pt[1], f->par[1]) : 0;
+    if (!hi) return 0;
+    uint32_t dm = rp_table(o, nb, f, t->u32, c[CH0]); if (!dm) return 0;   // the directory's mask
+    for (uint32_t k = 0; k < 4; k++) r[k] = c[C0];
+    for (uint32_t k = 0; k < f->n; k++) {
+        uint32_t x = lo, y = hi, a, b;
+        if (k) { uint32_t s = (*nb)++; RE(RLI(5, RL_IMul), t->u32, s, c[k], c[C4]); if (!rl_add(o, nb, t, lo, hi, s, 0, &x, &y)) return 0; }
+        uint32_t ch = (*nb)++, sl = (*nb)++, s4 = (*nb)++, e0 = (*nb)++, e1 = (*nb)++, e2 = (*nb)++, e3 = (*nb)++; a = (*nb)++; b = (*nb)++;
+        RE(RLI(5, PF_ShiftLeftLogical), t->u32, a, y, c[C11], RLI(5, PF_ShiftRightLogical), t->u32, b, x, c[C21], RLI(5, RP_BitwiseOr), t->u32, ch, a, b,
+           RLI(5, RL_BitwiseAnd), t->u32, sl, ch, dm, RLI(5, PF_ShiftLeftLogical), t->u32, s4, sl, c[C2], RLI(5, OpIAdd), t->u32, e0, s4, c[CDIR],
+           RLI(5, OpIAdd), t->u32, e1, e0, c[C1], RLI(5, OpIAdd), t->u32, e2, e0, c[C2], RLI(5, OpIAdd), t->u32, e3, e0, c[C3]);
+        uint32_t tag = rp_table(o, nb, f, t->u32, e0), base = rp_table(o, nb, f, t->u32, e1), pm = rp_table(o, nb, f, t->u32, e2), om = rp_table(o, nb, f, t->u32, e3);
+        if (!om) return 0;
+        uint32_t hit = (*nb)++, pg = (*nb)++, pn = (*nb)++, p2 = (*nb)++, ix = (*nb)++, ii = (*nb)++, i1 = (*nb)++, m2 = (*nb)++, off = (*nb)++, al, ah;
+        // the page's place: base + ((address >> 12) & page mask) * 2; another chunk's entry: the zero page's. (The page mask is 511, or 0 for a chunk one pool holds whole)
+        RE(RLI(5, OpIEqual), t->t_bool, hit, tag, ch, RLI(5, PF_ShiftRightLogical), t->u32, pg, x, c[C12], RLI(5, RL_BitwiseAnd), t->u32, pn, pg, pm,
+           RLI(5, PF_ShiftLeftLogical), t->u32, p2, pn, c[C1], RLI(5, OpIAdd), t->u32, ix, base, p2, RLI(6, OpSelect), t->u32, ii, hit, ix, c[CHZ],
+           RLI(5, OpIAdd), t->u32, i1, ii, c[C1], RLI(6, OpSelect), t->u32, m2, hit, om, c[C4095], RLI(5, RL_BitwiseAnd), t->u32, off, x, m2);
+        uint32_t dl = rp_table(o, nb, f, t->u32, ii), dh = rp_table(o, nb, f, t->u32, i1);
+        if (!dh || !rl_add(o, nb, t, dl, dh, off, 0, &al, &ah)) return 0;
+        uint32_t cc = (*nb)++, a64 = (*nb)++, p = (*nb)++, v = (*nb)++;
+        RE(RLI(5, OpCompositeConstruct), t->v2, cc, al, ah, RLI(4, OpBitcast), t->u64, a64, cc, RLI(4, OpConvertUToPtr), f->pptr, p, a64, RLI(4 + f->nmem, OpLoad), f->vty, v, p);
+        if (!put_n(o, f->mem, f->nmem)) return 0;
+        r[k] = rl_as_u32(o, nb, t, f->vty, v); if (!r[k]) return 0;
+    }
+    uint32_t rv = (*nb)++;
+    RE(RLI(7, OpCompositeConstruct), f->ret, rv, r[0], r[1], r[2], r[3], RLI(2, OpReturnValue), rv, RLI(1, OpFunctionEnd));
+    return 1;
+}
+uint32_t *vka_spv_rawpage(const uint32_t *w, size_t nw, uint32_t head, size_t *out_nw, int *fns, char *err, size_t errn) {
+#undef FAIL
+#define FAIL(...) do { snprintf(err, errn, __VA_ARGS__); goto fail; } while (0)
+#define E(...) do { uint32_t x_[] = {__VA_ARGS__}; if (!put_n(&o, x_, sizeof x_ / 4)) FAIL("out of memory"); } while (0)
+    rl_mod m = {w, nw, nw, 0, NULL}; vec_t o = {0}; rl_ids t = {0}; rp_fn f[8]; int nf = 0, any = 0;
+    *fns = 0; if (errn) err[0] = 0;
+    if (nw < 5 || w[0] != 0x07230203 || nw > UINT32_MAX) { snprintf(err, errn, "not SPIR-V"); return NULL; }
+    for (size_t i = 5; i < nw;) {
+        uint32_t len = w[i] >> 16;
+        if (!len || i + len > nw) { snprintf(err, errn, "bad instruction at word %zu", i); return NULL; }
+        any |= (w[i] & 0xffff) == OpConvertUToPtr; i += len;
+    }
+    if (!any) return NULL;
+    m.bound = w[3];
+    if (!(m.at = calloc(m.bound ? m.bound : 1, 4))) FAIL("out of memory");
+    for (size_t i = 5; i < nw; i += w[i] >> 16) {
+        uint32_t op = w[i] & 0xffff, len = w[i] >> 16, r = 0;
+        if (op == OpFunction && m.first_fn == nw) m.first_fn = i;
+        if (i < m.first_fn) {
+            if (op >= OpTypeVoid && op <= OpTypeForwardPointer && len >= 2) r = w[i + 1];
+            else if ((op == OpConstant || op == OpConstantNull || op == OpVariable || op == OpConstantTrue || op == OpConstantFalse || op == OpConstantComposite) && len >= 3) r = w[i + 2];
+            if (op == OpTypeBool && len >= 2) t.t_bool = w[i + 1];
+            else if (op == OpTypeInt && len >= 4 && !w[i + 3] && w[i + 2] == 32) t.u32 = w[i + 1];
+            else if (op == OpTypeInt && len >= 4 && !w[i + 3] && w[i + 2] == 64) t.u64 = w[i + 1];
+            else if (op == OpTypeVector && len >= 4 && t.u32 && w[i + 2] == t.u32 && w[i + 3] == 2) t.v2 = w[i + 1];
+        } else if (op == OpLabel && len >= 2) r = w[i + 1];
+        else if (!no_result(op) && len >= 3) r = w[i + 2];
+        if (r && r < m.bound) m.at[r] = (uint32_t)i;
+    }
+    for (size_t i = m.first_fn, a = 0; i < nw && nf < 8; i += w[i] >> 16) {
+        uint32_t op = w[i] & 0xffff;
+        if (op == OpFunction) a = i;
+        else if (op == OpFunctionEnd && a && rp_match(&m, a, i, &f[nf])) nf++;
+    }
+    if (!nf) { free(m.at); return NULL; }
+    if (!t.t_bool || !t.u32 || !t.u64 || !t.v2) FAIL("a type its loads use is missing");
+    uint32_t nb = m.bound, c[RP_NC]; for (int k = 0; k < RP_NC; k++) c[k] = nb++;
+    t.c[0] = c[0]; t.c[1] = c[1];   // rl_add's
+    if (!put_n(&o, w, 5)) FAIL("out of memory");
+    for (size_t i = 5; i < nw;) {
+        uint32_t op = w[i] & 0xffff, len = w[i] >> 16; int j = 0;
+        if (i == m.first_fn) {
+            const uint32_t cv[RP_NC] = {0, 1, 2, 3, 4, 11, 12, 21, 4095, head, head + 2, head + 4};
+            for (int k = 0; k < RP_NC; k++) E(RLI(4, OpConstant), t.u32, c[k], cv[k]);
+        }
+        while (j < nf && f[j].a != i) j++;
+        if (j < nf) {   // its head as it is, then the new body
+            if (!put_n(&o, w + i, f[j].body - i) || !rp_emit(&o, &nb, &f[j], &t, c)) FAIL("out of memory");
+            i = f[j].e + (w[f[j].e] >> 16); continue;
+        }
+        if ((op == OpName || op == OpDecorate) && len >= 2 && w[i + 1] < m.bound && m.at[w[i + 1]]) {   // of an id in a body that is gone
+            size_t at = m.at[w[i + 1]]; int k = 0; while (k < nf && !(at >= f[k].body && at < f[k].e)) k++;
+            if (k < nf) { i += len; continue; }
+        }
+        if (!put_n(&o, w + i, len)) FAIL("out of memory");
+        i += len;
+    }
+    o.w[3] = nb; *fns = nf; free(m.at);
+    *out_nw = o.n; return o.w;
+fail:
+    free(m.at); free(o.w);
+    return NULL;
+#undef E
+#undef FAIL
+}
 #undef RE
 #undef RLI
 

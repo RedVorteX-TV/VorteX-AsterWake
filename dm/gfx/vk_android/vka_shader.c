@@ -417,10 +417,29 @@ static VkResult VKAPI_CALL csm_rl(VkDevice d, const VkShaderModuleCreateInfo *ci
              mode == 9 ? "read the sink (diagnostic, wrong picture)" : "read through the entry kept last", mode);
     return r;
 }
+// Raw global memory loads through the page table (DM_VK_RAWPAGE, the profile's vk_raw_page; vka_spv_rawpage, vka_gmem_pages.h): restart only, as modules are made once and
+// the page table is built only when some module reads it. In front of the other rewrites, which then see the patched module
+int vka_rawpage_on(void) { static int v = -1; if (v < 0) v = V.bda && VKA_ENV("DM_VK_RAWPAGE", DM_GAME_VK_RAW_PAGE) != 0; return v; }
+static _Atomic uint64_t g_rp_mods, g_rp_refused;
+static VkResult VKAPI_CALL csm_rp(VkDevice d, const VkShaderModuleCreateInfo *ci, const VkAllocationCallbacks *a, VkShaderModule *m) {
+    if (!vka_rawpage_on() || !ci || !ci->pCode || ci->codeSize < 20) return csm_rl(d, ci, a, m);
+    size_t on = 0; int fns = 0; char err[200] = "";
+    uint32_t *o = vka_spv_rawpage(ci->pCode, ci->codeSize / 4, DMSH_GMEM_MAP_ENTRIES * DMSH_GMEM_MAP_ENTRY / 4, &on, &fns, err, sizeof err);
+    if (!o) {
+        if (err[0] && atomic_fetch_add(&g_rp_refused, 1) < 8) VRED("raw loads: a module not rewritten to read the page table (%s): used as it is (DM_VK_RAWPAGE)", err);
+        return csm_rl(d, ci, a, m);
+    }
+    VkShaderModuleCreateInfo c2 = *ci; c2.codeSize = on * 4; c2.pCode = o;
+    VkResult r = csm_rl(d, &c2, a, m);
+    free(o);
+    uint64_t nm = r ? 0 : atomic_fetch_add(&g_rp_mods, 1) + 1;
+    if (nm && !(nm & (nm - 1))) VLOGQ(shader, "raw loads: %llu modules read the page table (DM_VK_RAWPAGE)", (unsigned long long)nm);
+    return r;
+}
 // The outermost hook: every module the host makes is counted (vka_shader_mod_stats), a pixel module's twin with it as one
 static _Atomic uint64_t g_mod_made, g_mod_freed;
 static VkResult VKAPI_CALL csm_pfb(VkDevice d, const VkShaderModuleCreateInfo *ci, const VkAllocationCallbacks *a, VkShaderModule *m) {
-    VkResult r = csm_rl(d, ci, a, m);
+    VkResult r = csm_rp(d, ci, a, m);
     if (!r) atomic_fetch_add_explicit(&g_mod_made, 1, memory_order_relaxed);
     return r;
 }

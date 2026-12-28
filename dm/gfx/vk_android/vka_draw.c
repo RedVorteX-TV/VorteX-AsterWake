@@ -11,6 +11,7 @@
 #include "vka_tess.h"
 #include "vka_skipwarn.h"
 #include "vka_gmem.h"
+#include "vka_gmem_pages.h"
 #include "../nvn/nvn_mtl.h"
 #include "../nvn/nvn_dbnd.h"
 #include "../../host/plat/plat.h"
@@ -1457,7 +1458,7 @@ static int ssbo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
 // its commit), so the memo is forgotten at each submission's start (vka_draw_sub_begin)
 typedef struct { VkBuffer buf; VkDeviceSize off; } c0_at;
 static struct { int valid; vka_span s; uint64_t k[3]; uint8_t b[DMSH_DRV_SIZE]; } g_dm[VKA_NSTAGE][3];   // k: what the bytes were filled from (drv_key)
-static struct { int valid, count; uint64_t gen; vka_span s; } g_gm;
+static struct { int valid, count; uint64_t gen; size_t n; vka_span s; } g_gm;   // n: the bytes bound (the pool table, then the page table: vka_gmem_pages.h)
 static struct { int valid; uint32_t ref; vka_span s; } g_sm_ref;   // the support buffer with the alpha test's reference (stage_writes)
 static int g_drv_memo = 1, g_drv_stamp = 1; static uint64_t g_dm_hit, g_dm_miss, g_dm_stamp;
 static void drv_memo_reset(void) { for (int st = 0; st < VKA_NSTAGE; st++) for (int b = 0; b < 3; b++) g_dm[st][b].valid = 0; g_gm.valid = 0; g_sm_ref.valid = 0; g_drv_memo = VKA_ENV("DM_VK_DRV_MEMO", 1); g_drv_stamp = VKA_ENV("DM_VK_DRV_STAMP", 1); }
@@ -1507,16 +1508,25 @@ uint64_t vka_mem_gen(void);
 static int gmem_map(VkDescriptorBufferInfo *bi) {
     size_t n = (size_t)DMSH_GMEM_MAP_ENTRIES * DMSH_GMEM_MAP_ENTRY;
     uint64_t gen = vka_mem_gen();
-    if (g_drv_memo && g_gm.valid && g_gm.gen == gen) { *bi = (VkDescriptorBufferInfo){g_gm.s.buf, g_gm.s.off, n}; return 1; }
-    vka_span s; if (!vka_scratch(n, V.sb_align, &s)) return 0;
-    memset(s.ptr, 0xff, n); memset(s.ptr, 0, DMSH_GMEM_MAP_ENTRY);
-    { uint64_t sink = vka_mem_sink(); memcpy(s.ptr + 24, &sink, 8); }   // entry 0's last words: where an access in no pool goes (vk_android_spv.py gmem_sink)
+    if (g_drv_memo && g_gm.valid && g_gm.gen == gen) { *bi = (VkDescriptorBufferInfo){g_gm.s.buf, g_gm.s.off, g_gm.n}; return 1; }
     static uint64_t lo[DMSH_GMEM_MAP_ENTRIES], hi[DMSH_GMEM_MAP_ENTRIES], bda[DMSH_GMEM_MAP_ENTRIES];
     int k = vka_mem_chunks(lo, hi, bda, DMSH_GMEM_MAP_ENTRIES - 1);
+    uint32_t *pt = NULL; size_t pw = 0;   // the page table of the loads vka_spv_rawpage rewrote, right after the pool table
+    if (vka_rawpage_on()) {
+        int lost = 0; pt = vka_gmp_build(lo, hi, bda, k, vka_mem_sink() + VKA_GMP_PAGE, (uint32_t)(n / 4), &pw, &lost);
+        if (!pt) { VRED_ONCE("raw global memory's page table: no memory"); return 0; }
+        if (lost) VRED_ONCE("raw global memory's page table: %d of its 2 MiB chunks have no entry (addresses more than 128 GiB apart): loads there read another's", lost);
+        if (V.props.limits.maxStorageBufferRange && n + pw * 4 > V.props.limits.maxStorageBufferRange) VRED_ONCE("raw global memory's page table: %zu bytes, past the device's storage buffer range", n + pw * 4);
+        static size_t most; if (pw > most + most / 2) { most = pw; VLOGQ(draw, "raw global memory's page table: %zu KiB for %d pools, directory of %u chunks (DM_VK_RAWPAGE)", pw / 256, k, pt[0] + 1); }
+    }
+    vka_span s; if (!vka_scratch(n + pw * 4, V.sb_align, &s)) { free(pt); return 0; }
+    if (pt) { memcpy(s.ptr + n, pt, pw * 4); free(pt); }
+    memset(s.ptr, 0xff, n); memset(s.ptr, 0, DMSH_GMEM_MAP_ENTRY);
+    { uint64_t sink = vka_mem_sink(); memcpy(s.ptr + 24, &sink, 8); }   // entry 0's last words: where an access in no pool goes (vk_android_spv.py gmem_sink)
     for (int i = 0; i < k && i + 1 < DMSH_GMEM_MAP_ENTRIES; i++) { uint64_t e[4] = {lo[i], hi[i], bda[i] - lo[i], 0}; memcpy(s.ptr + (size_t)(i + 1) * DMSH_GMEM_MAP_ENTRY, e, sizeof e); }
     vka_gmem_hints(s.ptr, lo, hi, k);   // the 2 MiB chunks' lookup hints, none at entry 0 (the sink's words: vka_gmem.h)
-    g_gm.valid = 1; g_gm.count = k; g_gm.gen = gen; g_gm.s = s;   // (a segment that came between the read of gen and the table: the next draw sees a new gen and builds it again)
-    *bi = (VkDescriptorBufferInfo){s.buf, s.off, n}; return 1;
+    g_gm.valid = 1; g_gm.count = k; g_gm.gen = gen; g_gm.n = n + pw * 4; g_gm.s = s;   // (a segment that came between the read of gen and the table: the next draw sees a new gen and builds it again)
+    *bi = (VkDescriptorBufferInfo){s.buf, s.off, g_gm.n}; return 1;
 }
 // A compute program's shared memory past the device's limit (DMSH_VK_KIND_SHARED_SPILL; Ryujinx StructuredIr/SharedSpillInfo.cs): one buffer for the process
 // (DM_VK_SHARED_SPILL_MB, default 16 MiB, at least one slice), reused by every such dispatch: each dispatch ends with a barrier (vka_dispatch), so the next one finds it free.

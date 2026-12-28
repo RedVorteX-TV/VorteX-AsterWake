@@ -3540,6 +3540,22 @@ uint64_t nvn_sparse_run(uint64_t a, uint64_t n, uint64_t *physical) {
     pthread_mutex_unlock(&g_vp_mu);
     return run;
 }
+// Every mapped span of the sparse pools: [lo, hi) virtual, contiguous in physical memory from phys. → how many (at most max), 0 without such a pool
+int nvn_sparse_spans(uint64_t *lo, uint64_t *hi, uint64_t *phys, int max) {
+    if (!atomic_load(&g_vp_gen)) return 0;
+    pthread_mutex_lock(&g_vp_mu);
+    int n = 0;
+    for (int i = 0; i < g_nvp; i++) {
+        const struct vpool *v = g_vp[i]; if (((const pool_t *)v->pool)->vmode != 2) continue;
+        for (uint64_t l = 0, nl = (v->size + (2u << 20) - 1) >> 21; l < nl; l++) if (v->pt[l]) for (uint64_t j = 0; j < VPT_LEAF; j++) {
+            uint64_t p = (uint64_t)(uintptr_t)v->pt[l][j].phys, a = (uint64_t)(uintptr_t)v->base + (l << 21 | j << 12); if (!p) continue;
+            if (n && hi[n - 1] == a && phys[n - 1] + (a - lo[n - 1]) == p) { hi[n - 1] = a + 0x1000; continue; }
+            if (n == max) { pthread_mutex_unlock(&g_vp_mu); return n; }
+            lo[n] = a; hi[n] = a + 0x1000; phys[n++] = p;
+        }
+    }
+    pthread_mutex_unlock(&g_vp_mu); return n;
+}
 uint64_t nvn_sparse_copy(const void *pool, void *dst, uint64_t a, uint64_t n) {
     pthread_mutex_lock(&g_vp_mu); struct vpool *v = vpool_at(pool, a); uint64_t miss = 0;
     if (!v) { pthread_mutex_unlock(&g_vp_mu); memset(dst, 0, n); return n; }

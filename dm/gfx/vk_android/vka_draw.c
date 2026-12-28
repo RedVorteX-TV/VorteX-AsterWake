@@ -346,7 +346,7 @@ static void ub_flush(void) {
         } else if (!sz || !vka_scratch(sz, 16, &s)) { VRED_ONCE("inline uniform update at %#llx (%llu bytes): no staging memory, the update is lost", (unsigned long long)dst, (unsigned long long)sz); continue; }
         memcpy(s.ptr, data, (size_t)sz);
         for (uint64_t done = 0; done < sz;) {
-            VkBuffer b; VkDeviceSize o; uint64_t k = vka_addr_run(dst + done, sz - done, &b, &o);
+            VkBuffer b; VkDeviceSize o; uint64_t k = vka_addr_run_need(dst + done, sz - done, &b, &o, "an inline uniform update");
             if (!k) { VRED_ONCE("inline buffer update at %#llx is not in placed guest RAM", (unsigned long long)(dst + done)); break; }
             VkBufferCopy c = {s.off + done, o, k}; vk.vkCmdCopyBuffer(g_cb, s.buf, b, 1, &c); done += k;
         }
@@ -359,7 +359,7 @@ static void inst_close(void);
 int vka_rp_ub_defer(uint64_t dst, uint64_t n, const void *data) {
     if (!R.on || !n || n > 65536 || !VKA_ENV("DM_VK_UB_DEFER", 1)) return 0;
     for (uint64_t done = 0; done < n;) {
-        VkBuffer b; VkDeviceSize o; uint64_t k = vka_addr_run(dst + done, n - done, &b, &o);
+        VkBuffer b; VkDeviceSize o; uint64_t k = vka_gpu_addr_run(dst + done, n - done, &b, &o);
         if (!k) return 0;
         done += k;
     }
@@ -1088,8 +1088,9 @@ static void key_topology(vka_gkey *k, VkPrimitiveTopology t, const vka_dstate *d
 static const uint8_t *tess_ctl(const prog_t *p, unsigned st) { uint32_t n = 0; const uint8_t *c = p ? nvn_prog_ctl(p, st, &n) : NULL; return c && n >= 0x78 ? c : NULL; }
 
 // ---------- Guest memory as descriptors ----------
+uint64_t nvn_sparse_gen(void); uint64_t nvn_sparse_copy(const void *pool, void *dst, uint64_t a, uint64_t n); int nvn_sparse_spans(uint64_t *lo, uint64_t *hi, uint64_t *phys, int max);   // hle_nvn.c: sparse virtual pools
 static int cpu_read(uint64_t addr, void *out, size_t n) {   // guest bytes as the CPU sees them now, overlaid with any inline updates deferred in the open pass
-    int ok = vka_addr(addr, n, NULL, NULL, NULL) ? (memcpy(out, (const void *)(uintptr_t)addr, n), 1) : !plat_mem_read(addr, out, n);
+    int ok = vka_addr(addr, n, NULL, NULL, NULL) ? (memcpy(out, (const void *)(uintptr_t)addr, n), 1) : !plat_mem_read(addr, out, n) || (nvn_sparse_gen() && !nvn_sparse_copy(NULL, out, addr, n));   // (a sparse pool's address: its physical pages)
     if (ok && UB.n) ub_apply(addr, out, n);
     return ok;
 }
@@ -1194,7 +1195,7 @@ static int addr_need(uint64_t a, uint64_t n, VkBuffer *b, VkDeviceSize *o, const
 static int ubo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
     if (!size || size > V.ub_range) size = size ? V.ub_range : 65536 < V.ub_range ? 65536 : V.ub_range;
     VkBuffer b; VkDeviceSize o;
-    uint64_t run = vka_addr_run(addr, size, &b, &o);
+    uint64_t run = vka_gpu_addr_run(addr, size, &b, &o);   // (an address in a sparse pool binds its physical pages)
     if (UB.n && vka_ub_overlaps(addr, run ? run : size)) {
         uint64_t sz = run && run < size ? run : size;
         if (V.ub_shadows) {
@@ -1271,7 +1272,7 @@ static int rw_range(uint64_t *addr, int *len) {
     *addr = a; *len = n; return n > 0;
 }
 static void rw_copy(VkCommandBuffer cb, rw_sub *w, uint64_t addr) {
-    VkBuffer b; VkDeviceSize o; if (!vka_addr(addr, (uint64_t)w->len, &b, &o, NULL)) return;
+    VkBuffer b; VkDeviceSize o; if (!vka_gpu_addr(addr, (uint64_t)w->len, &b, &o)) return;
     VkBufferCopy c = {o, w->s.off + (VkDeviceSize)w->n * 64, (VkDeviceSize)w->len}; vk.vkCmdCopyBuffer(cb, b, w->s.buf, 1, &c); vka_barrier(cb);
 }
 static int rw_on(VkCommandBuffer cb, uint64_t *addr, int *len) {
@@ -1470,7 +1471,7 @@ static int ssbo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
 // its commit), so the memo is forgotten at each submission's start (vka_draw_sub_begin)
 typedef struct { VkBuffer buf; VkDeviceSize off; } c0_at;
 static struct { int valid; vka_span s; uint64_t k[3]; uint8_t b[DMSH_DRV_SIZE]; } g_dm[VKA_NSTAGE][3];   // k: what the bytes were filled from (drv_key)
-static struct { int valid, count; uint64_t gen; size_t n; vka_span s; } g_gm;   // n: the bytes bound (the pool table, then the page table: vka_gmem_pages.h)
+static struct { int valid, count; uint64_t gen, sparse; size_t n; vka_span s; } g_gm;   // n: the bytes bound (the pool table, then the page table: vka_gmem_pages.h)
 static struct { int valid; uint32_t ref; vka_span s; } g_sm_ref;   // the support buffer with the alpha test's reference (stage_writes)
 static int g_drv_memo = 1, g_drv_stamp = 1; static uint64_t g_dm_hit, g_dm_miss, g_dm_stamp;
 static void drv_memo_reset(void) { for (int st = 0; st < VKA_NSTAGE; st++) for (int b = 0; b < 3; b++) g_dm[st][b].valid = 0; g_gm.valid = 0; g_sm_ref.valid = 0; g_drv_memo = VKA_ENV("DM_VK_DRV_MEMO", 1); g_drv_stamp = VKA_ENV("DM_VK_DRV_STAMP", 1); }
@@ -1517,12 +1518,40 @@ static int drv_seg(const vka_dstate *d, int st, int bank, int pool, VkDescriptor
 // and the chunks' lookup hints in word 6 (vka_gmem.h)
 // (kept while no segment comes or goes: vka_mem_gen, and DM_VK_DRV_MEMO)
 uint64_t vka_mem_gen(void);
+// The mapped pages of NVN's sparse virtual pools as pools of their own, after the k placed ones: a shader's pointer into one (RE Engine's GPU heap is such a pool: PRAGMATA's
+// meshlets and instances) then reads the physical pages behind it. → the entries in all, in address order
+typedef struct { uint64_t lo, hi, bda; } gm_ent;
+static int gm_cmp(const void *a, const void *b) { uint64_t x = ((const gm_ent *)a)->lo, y = ((const gm_ent *)b)->lo; return x < y ? -1 : x > y; }
+static int gmem_sparse(uint64_t *lo, uint64_t *hi, uint64_t *bda, int k, int max) {
+    static uint64_t sl[DMSH_GMEM_MAP_ENTRIES], sh[DMSH_GMEM_MAP_ENTRIES], sp[DMSH_GMEM_MAP_ENTRIES]; static gm_ent e[DMSH_GMEM_MAP_ENTRIES];
+    int n = nvn_sparse_spans(sl, sh, sp, DMSH_GMEM_MAP_ENTRIES), m = k, full = 0; uint64_t miss = 0;
+    if (!n) return k;
+    for (int i = 0; i < k; i++) e[i] = (gm_ent){lo[i], hi[i], bda[i]};
+    for (int i = 0; i < n; i++) for (uint64_t a = sp[i], end = a + (sh[i] - sl[i]); a < end;) {   // cut where the placed segments behind it are
+        int x = 0, y = k; while (x < y) { int c = (x + y) / 2; if (hi[c] <= a) x = c + 1; else y = c; }
+        uint64_t to = x < k && lo[x] <= a ? hi[x] : x < k && lo[x] < end ? lo[x] : end; if (to > end) to = end;
+        if (x < k && lo[x] <= a) { if (m < max) e[m++] = (gm_ent){sl[i] + (a - sp[i]), sl[i] + (to - sp[i]), bda[x] + (a - lo[x])}; else full = 1; } else miss += to - a;
+        a = to;
+    }
+    if (full || n == DMSH_GMEM_MAP_ENTRIES) VRED_ONCE("raw global memory: more than %d pools and sparse mappings: the rest read zeros", max);
+    qsort(e, (size_t)m, sizeof *e, gm_cmp);
+    for (int i = 0; i < m; i++) { lo[i] = e[i].lo; hi[i] = e[i].hi; bda[i] = e[i].bda; }
+    static int most; if (m > most + most / 2) { most = m; VLOGQ(draw, "raw global memory: %d placed segments and %d of sparse pools (%d mapped spans, %llu KiB not placed)", k, m - k, n, (unsigned long long)(miss >> 10)); }
+    return m;
+}
 static int gmem_map(VkDescriptorBufferInfo *bi) {
     size_t n = (size_t)DMSH_GMEM_MAP_ENTRIES * DMSH_GMEM_MAP_ENTRY;
+    if (nvn_sparse_gen() != g_gm.sparse || !g_gm.valid) {   // new mappings: the physical pages behind them placed first
+        static uint64_t sl[DMSH_GMEM_MAP_ENTRIES], sh[DMSH_GMEM_MAP_ENTRIES], sp[DMSH_GMEM_MAP_ENTRIES];
+        g_gm.sparse = nvn_sparse_gen(); g_gm.valid = 0;
+        int ns = nvn_sparse_spans(sl, sh, sp, DMSH_GMEM_MAP_ENTRIES);
+        for (int i = 0; i < ns; i++) mtl_pool_need((const void *)(uintptr_t)sp[i], sh[i] - sl[i], "pages mapped into an NVN virtual pool");
+    }
     uint64_t gen = vka_mem_gen();
     if (g_drv_memo && g_gm.valid && g_gm.gen == gen) { *bi = (VkDescriptorBufferInfo){g_gm.s.buf, g_gm.s.off, g_gm.n}; return 1; }
     static uint64_t lo[DMSH_GMEM_MAP_ENTRIES], hi[DMSH_GMEM_MAP_ENTRIES], bda[DMSH_GMEM_MAP_ENTRIES];
     int k = vka_mem_chunks(lo, hi, bda, DMSH_GMEM_MAP_ENTRIES - 1);
+    k = gmem_sparse(lo, hi, bda, k, DMSH_GMEM_MAP_ENTRIES - 1);
     uint32_t *pt = NULL; size_t pw = 0;   // the page table of the loads vka_spv_rawpage rewrote, right after the pool table
     if (vka_rawpage_on()) {
         int lost = 0; pt = vka_gmp_build(lo, hi, bda, k, vka_mem_sink() + VKA_GMP_PAGE, (uint32_t)(n / 4), &pw, &lost);
@@ -2311,7 +2340,7 @@ static void vin_build_kept(const vka_dstate *d, const vka_shader *vs, vka_gkey *
     VC.valid = 1; VC.vs = vs; VC.s_vfmt = d->s_vfmt; VC.vin_u = k->vin_u; VC.vin_s = k->vin_s;
 }
 static void vin_bind_kept(const vka_dstate *d) {
-    uint64_t mg = vka_mem_gen();
+    uint64_t mg = vka_mem_gen() + (nvn_sparse_gen() << 32);   // (both only grow: a mapping in a sparse pool moves its buffers too)
     if (g_vin_skip && V.vin_dyn && g_vb_filter && VB.valid && !VB.vin_stale && VBC.valid && VBC.ser == g_vi_ser && VBC.s_vbuf == d->s_vbuf && VBC.mg == mg) { g_vb_kept++; return; }
     vin_bind(d); g_vb_bound++;
     VBC.valid = 1; VBC.ser = g_vi_ser; VBC.s_vbuf = d->s_vbuf; VBC.mg = mg;
@@ -2971,7 +3000,7 @@ static int g_rd_prev; static uint64_t g_rd_wa[16]; static int g_rd_nwa; static u
 static void rd_touch(void) {
     VkBuffer seen[16]; int ns = 0;
     for (int i = 0; i < g_rd_nwa; i++) {
-        VkBuffer b; VkDeviceSize o; if (!vka_addr(g_rd_wa[i], 4, &b, &o, NULL)) continue;
+        VkBuffer b; VkDeviceSize o; if (!vka_gpu_addr(g_rd_wa[i], 4, &b, &o)) continue;
         int dup = 0; for (int j = 0; j < ns; j++) dup |= seen[j] == b;
         if (dup) continue;
         seen[ns++] = b;

@@ -1549,8 +1549,18 @@ static int gmem_sparse(uint64_t *lo, uint64_t *hi, uint64_t *bda, int k, int max
     static int most; if (m > most + most / 2) { most = m; VLOGQ(draw, "raw global memory: %d placed segments and %d of sparse pools (%d mapped spans, %llu KiB not placed)", k, m - k, n, (unsigned long long)(miss >> 10)); }
     return m;
 }
+// The table's bytes outlive the submission whose scratch held them: while no mapping, segment or pool changed, the next submission copies them (DM_VK_GMEM_KEEP)
+uint64_t vka_mem_lazy_gen(void);
+static struct { uint8_t *b; size_t cap, n; int count; uint64_t gen, sparse, lazy; } g_gmk;
+static uint64_t g_gmk_hit, g_gmk_miss, g_gmk_why[3];
 static int gmem_map(VkDescriptorBufferInfo *bi) {
     size_t n = (size_t)DMSH_GMEM_MAP_ENTRIES * DMSH_GMEM_MAP_ENTRY;
+    int keep = g_drv_memo && VKA_ENV("DM_VK_GMEM_KEEP", 1); uint64_t lazy = vka_mem_lazy_gen();   // (read before the build: a change during it is found by the next submission)
+    if (keep && !g_gm.valid && g_gmk.n && g_gmk.sparse == nvn_sparse_gen() && g_gmk.gen == vka_mem_gen() && g_gmk.lazy == lazy) {
+        vka_span s; if (!vka_scratch(g_gmk.n, V.sb_align, &s)) return 0;
+        memcpy(s.ptr, g_gmk.b, g_gmk.n); g_gmk_hit++;
+        g_gm.valid = 1; g_gm.count = g_gmk.count; g_gm.gen = g_gmk.gen; g_gm.sparse = g_gmk.sparse; g_gm.n = g_gmk.n; g_gm.s = s;
+    }
     if (nvn_sparse_gen() != g_gm.sparse || !g_gm.valid) {   // new mappings: the physical pages behind them placed first
         static uint64_t sl[DMSH_GMEM_MAP_ENTRIES], sh[DMSH_GMEM_MAP_ENTRIES], sp[DMSH_GMEM_MAP_ENTRIES];
         g_gm.sparse = nvn_sparse_gen(); g_gm.valid = 0;
@@ -1559,6 +1569,9 @@ static int gmem_map(VkDescriptorBufferInfo *bi) {
     }
     uint64_t gen = vka_mem_gen();
     if (g_drv_memo && g_gm.valid && g_gm.gen == gen) { *bi = (VkDescriptorBufferInfo){g_gm.s.buf, g_gm.s.off, g_gm.n}; return 1; }
+    g_gmk_miss++; g_gmk_why[0] += g_gmk.sparse != g_gm.sparse; g_gmk_why[1] += g_gmk.gen != gen; g_gmk_why[2] += g_gmk.lazy != lazy;
+    if (!(g_gmk_miss & (g_gmk_miss - 1)) || !(g_gmk_miss & 255)) VLOGQ(draw, "raw global memory's table: built %llu times (mappings %llu, segments %llu, new pools %llu), kept %llu times", (unsigned long long)g_gmk_miss,
+        (unsigned long long)g_gmk_why[0], (unsigned long long)g_gmk_why[1], (unsigned long long)g_gmk_why[2], (unsigned long long)g_gmk_hit);
     static uint64_t lo[DMSH_GMEM_MAP_ENTRIES], hi[DMSH_GMEM_MAP_ENTRIES], bda[DMSH_GMEM_MAP_ENTRIES];
     int k = vka_mem_chunks(lo, hi, bda, DMSH_GMEM_MAP_ENTRIES - 1);
     k = gmem_sparse(lo, hi, bda, k, DMSH_GMEM_MAP_ENTRIES - 1);
@@ -1571,11 +1584,15 @@ static int gmem_map(VkDescriptorBufferInfo *bi) {
         static size_t most; if (pw > most + most / 2) { most = pw; VLOGQ(draw, "raw global memory's page table: %zu KiB for %d pools, directory of %u chunks (DM_VK_RAWPAGE)", pw / 256, k, pt[0] + 1); }
     }
     vka_span s; if (!vka_scratch(n + pw * 4, V.sb_align, &s)) { free(pt); return 0; }
-    if (pt) { memcpy(s.ptr + n, pt, pw * 4); free(pt); }
-    memset(s.ptr, 0xff, n); memset(s.ptr, 0, DMSH_GMEM_MAP_ENTRY);
-    { uint64_t sink = vka_mem_sink(); memcpy(s.ptr + 24, &sink, 8); }   // entry 0's last words: where an access in no pool goes (vk_android_spv.py gmem_sink)
-    for (int i = 0; i < k && i + 1 < DMSH_GMEM_MAP_ENTRIES; i++) { uint64_t e[4] = {lo[i], hi[i], bda[i] - lo[i], 0}; memcpy(s.ptr + (size_t)(i + 1) * DMSH_GMEM_MAP_ENTRY, e, sizeof e); }
-    vka_gmem_hints(s.ptr, lo, hi, k);   // the 2 MiB chunks' lookup hints, none at entry 0 (the sink's words: vka_gmem.h)
+    // Written in plain memory first, then copied: the scratch is write-combined on some devices, and the copy is what the next submissions reuse
+    if (g_gmk.cap < n + pw * 4) { uint8_t *q = realloc(g_gmk.b, n + pw * 4); if (q) { g_gmk.b = q; g_gmk.cap = n + pw * 4; } }
+    int kept = g_gmk.cap >= n + pw * 4; uint8_t *t = kept ? g_gmk.b : s.ptr; g_gmk.n = 0;
+    if (pt) { memcpy(t + n, pt, pw * 4); free(pt); }
+    memset(t, 0xff, n); memset(t, 0, DMSH_GMEM_MAP_ENTRY);
+    { uint64_t sink = vka_mem_sink(); memcpy(t + 24, &sink, 8); }   // entry 0's last words: where an access in no pool goes (vk_android_spv.py gmem_sink)
+    for (int i = 0; i < k && i + 1 < DMSH_GMEM_MAP_ENTRIES; i++) { uint64_t e[4] = {lo[i], hi[i], bda[i] - lo[i], 0}; memcpy(t + (size_t)(i + 1) * DMSH_GMEM_MAP_ENTRY, e, sizeof e); }
+    vka_gmem_hints(t, lo, hi, k);   // the 2 MiB chunks' lookup hints, none at entry 0 (the sink's words: vka_gmem.h)
+    if (kept) { memcpy(s.ptr, t, n + pw * 4); g_gmk.n = n + pw * 4; g_gmk.count = k; g_gmk.gen = gen; g_gmk.sparse = g_gm.sparse; g_gmk.lazy = lazy; }
     g_gm.valid = 1; g_gm.count = k; g_gm.gen = gen; g_gm.n = n + pw * 4; g_gm.s = s;   // (a segment that came between the read of gen and the table: the next draw sees a new gen and builds it again)
     *bi = (VkDescriptorBufferInfo){s.buf, s.off, g_gm.n}; return 1;
 }

@@ -406,6 +406,7 @@
     X(DM_VK_RAWPAGE,             VKS_AT_USE, restart, shader, "", 0, "0 / 1: the one-word raw global memory loads of a shader through a page table, no branches (the profile's vk_raw_page)") \
     X(DM_VK_FS_EARLY,            VKS_AT_USE, restart, shader, "", 0, "=1: pixel shaders that write memory get early depth tests where the picture is the same (the profile's vk_fs_early)") \
     X(DM_VK_RING_FIRST,          VKS_AT_USE, restart, shader, "", 0, "<n>: with DM_VK_RING_IDLE, the empty takes of a lane that never held any work (default 16)") \
+    X(DM_VK_GMEM_KEEP,           1, live, draw, "", 0, "0: raw global memory's table is built again for each submission, as before") \
     X(DM_VK_RING_ORDER,          1, restart, shader, "", 0, "0: with DM_VK_RING_IDLE, the atomics of a compute shader's work ring stay relaxed, as translated") \
     X(DM_VK_RING_IDLE,           VKS_AT_USE, restart, shader, "", 0, "<n>: a lane leaves a compute shader's work ring after n takes in a row that found nothing, 0 = never (the profile's vk_ring_idle)") \
     X(DM_VK_RC_GPU,              0, live, sync, "", 0, "=1: render conditions on occlusion reports still in flight are decided on the GPU (VK_EXT_conditional_rendering) instead of drawing as unknown on the CPU") \

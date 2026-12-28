@@ -30,7 +30,7 @@ Measured on the M4 Pro, in a 1920x1080 window: 60 fps at the title, 44 to 52 fps
 
 ## On the Odin 3 (Linux, Vulkan replay)
 
-Plays since 2026-12-28 from the opening movie to the station's first rooms, on Turnip; notes in [ODIN-VELA.md](ODIN-VELA.md). What it needed beside the shared code: `vk_raw_page 1`, `vk_ring_idle 1024` and `vk_fs_early 1` in `game.tsv`.
+Plays since 2026-12-28 from the opening movie to the station's first rooms, on Turnip; notes in [ODIN-VELA.md](ODIN-VELA.md). What it needed beside the shared code: `vk_raw_page 1`, `vk_ring_idle 544` and `vk_fs_early 1` in `game.tsv`.
 
 ## Found on this game
 

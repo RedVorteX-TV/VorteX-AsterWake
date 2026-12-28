@@ -172,6 +172,14 @@ A game may tell NVN objects apart by their bytes, without an NVN call. A host re
 - **Check:** PRAGMATA's first room, the same build: the body right in 8 of 8 runs with it, in 1 of 3 without it.
 - **Found on:** [PRAGMATA](../../dm/games/0400C76024710000/README.md).
 
+### Every submission walks a sparse pool's whole page table
+
+- **Symptom:** (Linux and Android) a game with a large sparse pool is slow with the replay thread at 100 % of a core and the GPU waiting; a profile of the thread shows `nvn_sparse_spans` and `gmem_map`.
+- **Cause:** raw global memory's table lives in a submission's scratch memory, so it was built again for each of the 23 submissions of a frame, and each build read every 4 KB entry of the page table twice, though almost none had changed.
+- **Fix:** the list of mapped spans is kept while the pools' generation stands (`hle_nvn.c` `nvn_sparse_spans`), and the table's bytes while no mapping, segment or pool changed (`vka_draw.c` `gmem_map`, `DM_VK_GMEM_KEEP`, default 1): the next submission copies them.
+- **Check:** PRAGMATA's first room on an Odin 3: the replay thread from a whole core (50 ms a frame) to 17 ms, 20 → 25 fps, the same picture; the GPU is the limit then.
+- **Found on:** [PRAGMATA](../../dm/games/0400C76024710000/README.md).
+
 ### Sparse texture arrays made at their full size
 
 - **Symptom:** Mac: within 7 s of boot the system's free memory falls from 70 % to 16 % (24 GB Mac), `GPU allocated` reaches 25-48 GB, a frame logs `texture uploads 45 first …, 8835.3 MB`, then `[RED] upload command buffer execution error … Insufficient Memory`. Android: `[RED] vk: texture serial …: 54760829760 bytes of image memory not allocated`, the low-memory killer, and no first present (`watchdog: no progress … stuck at tick 0`).

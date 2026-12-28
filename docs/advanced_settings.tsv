@@ -594,6 +594,7 @@ DM_VK_GATE_AFTER_PRESENT	developer	Performance			text			both
 DM_VK_GATE_CPU_MS	developer	Graphics			text			both							
 DM_VK_GATE_EVENT	developer	Graphics			text			both							
 DM_VK_GATE_SYNC_OPENS	developer	Graphics			text			both							
+DM_VK_GMEM_KEEP	developer	Graphics			text			both							
 DM_VK_GMEM_REACH	developer	Diagnostics			text			both							
 DM_VK_GPL	advanced	Performance	Pipeline libraries	the GPU time per frame is high after new pipelines (Off builds each one whole and optimized)	toggle	Off=0;On=1	On where the device has them with fast linking; Kirby Air Riders' profile recommends Off on the Adreno 740 (Game settings)	both	Off makes each new pipeline slower to build (a longer stall the first time).				slow;fps		
 DM_VK_GPL_GIVEUP	developer	Graphics			text			both							

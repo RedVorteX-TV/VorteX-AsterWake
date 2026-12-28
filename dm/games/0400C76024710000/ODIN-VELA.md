@@ -24,14 +24,17 @@ Odin (previsto para el 28 de diciembre). El objetivo es dejar la AppImage lista 
 ## Estado (2026-12-28)
 
 Probado en la Odin 3 (Turnip, Mesa 26.3.1), sin FSR 4 ni FrameGen: vídeo inicial, título, menús, partida nueva, introducción y las primeras salas de la
-estación, unos 4 minutos andando sin cuelgues. Título a 60 FPS; andando, 15-24. Sin probar: combates, el resto del juego, FSR 4 y FrameGen de Vela.
+estación, unos 4 minutos andando sin cuelgues. Título a 60 FPS; andando, 20-26. Sin probar: combates, el resto del juego, FSR 4 y FrameGen de Vela.
 
 - Prepare: salen los 36.779 shaders (DLC incluido). Versión de shaders `eb8292a16eb1`: un pack anterior se tiene que preparar de nuevo.
 - Lo que lo impedía, cada cosa en `docs/reference`: el vídeo H.264 (FFmpeg enlazado en cada host), los punteros a memoria virtual dispersa (`vk_raw_page`), los
   búferes repartidos en páginas sueltas (`nvn-objects.md`, «Buffers over sparse pools»), el reparto de trabajo del descarte (`vk_ring_idle`) y los materiales a
   pantalla completa (`vk_fs_early`).
-- Rendimiento en la primera sala: de 9 a 24 FPS con `vk_ring_idle` y `vk_fs_early`; la GPU tarda unos 26 ms. Ahora limita la CPU: el hilo `vk-replay` tarda unos
-  40 ms por fotograma en grabar los comandos.
+- Rendimiento en la primera sala: de 9 a 20-24 FPS con `vk_ring_idle` y `vk_fs_early`, y unos 26 desde que la tabla de memoria no se rehace en cada envío
+  (`DM_VK_GMEM_KEEP`): el hilo `vk-replay` pasa de un núcleo entero a unos 18 ms por fotograma. Ahora limita la GPU (28 ms de mediana, 38 en el 10 % peor). El
+  juego dibuja a 426x240 y GSR2 lo escala, así que bajar la resolución apenas ayuda. Medido con el perfil de energía Eco.
+- Probado sin ganancia aquí (de pragmata-android-lab): su perfil de ajustes del motor (`prg_re_config.c`) y sus reescrituras de SPIR-V (`vka_spv_psb_ptr_chain`,
+  `vka_spv_mat_defer`, `vka_spv_sbuf_vec`).
 - Para saltar la introducción: pulsar un botón y mantener X.
 
 ## Qué cambia

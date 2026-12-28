@@ -3541,19 +3541,28 @@ uint64_t nvn_sparse_run(uint64_t a, uint64_t n, uint64_t *physical) {
     return run;
 }
 // Every mapped span of the sparse pools: [lo, hi) virtual, contiguous in physical memory from phys. → how many (at most max), 0 without such a pool
+// The list is kept while no mapping changes (g_vp_gen, bumped under g_vp_mu with each change)
+static uint64_t *g_sps[3]; static int g_spn = -1, g_spcap; static uint64_t g_spgen;
 int nvn_sparse_spans(uint64_t *lo, uint64_t *hi, uint64_t *phys, int max) {
     if (!atomic_load(&g_vp_gen)) return 0;
     pthread_mutex_lock(&g_vp_mu);
-    int n = 0;
-    for (int i = 0; i < g_nvp; i++) {
+    uint64_t gen = atomic_load(&g_vp_gen);
+    if (g_spn >= 0 && g_spgen == gen && g_spcap == max) {
+        int n = g_spn; memcpy(lo, g_sps[0], (size_t)n * 8); memcpy(hi, g_sps[1], (size_t)n * 8); memcpy(phys, g_sps[2], (size_t)n * 8);
+        pthread_mutex_unlock(&g_vp_mu); return n;
+    }
+    int n = 0, full = 0;
+    for (int i = 0; i < g_nvp && !full; i++) {
         const struct vpool *v = g_vp[i]; if (((const pool_t *)v->pool)->vmode != 2) continue;
-        for (uint64_t l = 0, nl = (v->size + (2u << 20) - 1) >> 21; l < nl; l++) if (v->pt[l]) for (uint64_t j = 0; j < VPT_LEAF; j++) {
+        for (uint64_t l = 0, nl = (v->size + (2u << 20) - 1) >> 21; l < nl && !full; l++) if (v->pt[l]) for (uint64_t j = 0; j < VPT_LEAF; j++) {
             uint64_t p = (uint64_t)(uintptr_t)v->pt[l][j].phys, a = (uint64_t)(uintptr_t)v->base + (l << 21 | j << 12); if (!p) continue;
             if (n && hi[n - 1] == a && phys[n - 1] + (a - lo[n - 1]) == p) { hi[n - 1] = a + 0x1000; continue; }
-            if (n == max) { pthread_mutex_unlock(&g_vp_mu); return n; }
+            if (n == max) { full = 1; break; }
             lo[n] = a; hi[n] = a + 0x1000; phys[n++] = p;
         }
     }
+    if (g_spcap != max) { g_spn = -1; g_spcap = 0; int ok = 1; for (int i = 0; i < 3; i++) { uint64_t *q = realloc(g_sps[i], (size_t)max * 8); if (q) g_sps[i] = q; else ok = 0; } if (ok) g_spcap = max; }
+    if (g_spcap == max) { memcpy(g_sps[0], lo, (size_t)n * 8); memcpy(g_sps[1], hi, (size_t)n * 8); memcpy(g_sps[2], phys, (size_t)n * 8); g_spn = n; g_spgen = gen; }
     pthread_mutex_unlock(&g_vp_mu); return n;
 }
 // The live sparse pools read through their page table (at most max): each one's reserved address and size

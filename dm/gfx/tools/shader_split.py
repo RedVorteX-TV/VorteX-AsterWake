@@ -5286,7 +5286,7 @@ def split(require_complete):
 def dump_addons(dump, identities=None):
     """DM_SPLIT_DUMP (the phone's split step, PackService): the dump folder or .nup the RomFS argument is of → the add-on RomFS roots its program's split reads,
     as pack_android.py passes them (scripts/pack_dump.py split_addons: a program n > 0, a Switch 2 Edition's program 1, keeps its shaders in its application's
-    add-ons; none for program 0). [] when unset"""
+    add-ons; for program 0 those its shader_map.tsv names). [] when unset"""
     if not dump: return []
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'scripts'))
     import pack_dump
@@ -5294,7 +5294,7 @@ def dump_addons(dump, identities=None):
     except pack_dump.Error as e: red(f'DM_SPLIT_DUMP: {e}')
     job = os.environ.get('DM_GAME', '')   # the phone's job (PackService): program n > 0 of this application when it prepares a Switch 2 Edition's program 1, for which scan gives program 0
     if re.fullmatch(r'[0-9A-Fa-f]{16}', job) and int(job, 16) & pack_dump.TITLE_NUMBER & ~0xFF == app & pack_dump.TITLE_NUMBER & ~0xFF: app = int(job, 16)
-    roots = [str(r) for r in pack_dump.split_addons(app, dlc)]
+    roots = [str(r) for r in pack_dump.split_addons(app, dlc, GAME.table('shader_map.tsv'))]
     if identities is not None:
         identities.update({str(root): f'{tid:016X}' for tid, root in dlc.items()})
     if roots: print(f'split: program {app:016X} keeps shaders in its application\'s add-ons: {", ".join(roots)}', flush=True)

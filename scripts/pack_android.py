@@ -1192,7 +1192,7 @@ def main():
             elif not a.optional_shaders or lib and (lib / VK_LIB).is_file():
                 raise Error('code mods need the normal pack shader library via --shader-cache, or --no-shaders')
         else:
-            shaders = None if a.no_shaders else pack_shaders(a, g, work, out, vdir, (conorig, exe) if a.program else (romfs, exe), pack_dump.split_addons(app, dlc), generated=generated)
+            shaders = None if a.no_shaders else pack_shaders(a, g, work, out, vdir, (conorig, exe) if a.program else (romfs, exe), pack_dump.split_addons(app, dlc, g.dir / 'shader_map.tsv'), generated=generated)
         profile_tmp = out / 'game.tsv.partial'
         shutil.copyfile(g.dir / 'game.tsv', profile_tmp); os.replace(profile_tmp, out / 'game.tsv')
         scenes = scene_overlays(g, romfs, out)

@@ -284,6 +284,13 @@ class PragmataWithoutDlc(unittest.TestCase):
         self.assertEqual(len(dlc), 130)
         self.assertEqual(pa.optional_keys(g), dlc)
 
+    def test_the_dlc_is_split_when_the_dump_has_it(self):   # a .nup with the add-on was refused: program 0's add-ons were never read
+        app, m = 0x0400C76024710000, REPO / 'dm/games/0400C76024710000/shader_map.tsv'
+        dlc = {app + 0x1001: Path('one'), app + 0x1002: Path('two')}
+        self.assertEqual(pa.pack_dump.split_addons(app, dlc, m), [Path('one')])
+        self.assertEqual(pa.pack_dump.split_addons(app, dlc, REPO / 'dm/games/0400F5802371E000/shader_map.tsv'), [], 'a map without add-on rows: the game alone')
+        self.assertEqual(pa.pack_dump.split_addons(app, {}, m), [])
+
 
 class SplitForwardsJobs(unittest.TestCase):
     """pack_android.py split_shaders forwards -J to shader_split.py as J (#482)"""

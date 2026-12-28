@@ -203,12 +203,22 @@ def scan(dump):
     return app, vers, dlc
 
 
-def split_addons(app, dlc):
+def map_addons(shader_map):
+    """The add-on indices the rows of a profile's shader_map.tsv name (/aoc/<index>/...): add-ons that hold shaders of the game"""
+    try:
+        with open(shader_map, encoding='utf-8') as f: return {int(m[1]) for l in f if (m := re.search(r'\t/aoc/(\d+)/', l))}
+    except OSError: return set()
+
+
+def split_addons(app, dlc, shader_map=None):
     """The add-on RomFS roots the shader split of program app reads beside its own RomFS (shader_split.py's add-on argument), from scan()'s {DLC title ID: its
     RomFS}. A program n > 0 (app's low byte: a Switch 2 Edition's program 1) keeps its shaders in the application's add-ons (Kirby's 01004D300C5AF001, Wonder's
-    010015100B515001), so its profile's shader_map.tsv was split with them: all of them, in scan()'s order. Program 0's map is of the game alone. Both packers
+    010015100B515001), so its profile's shader_map.tsv was split with them: all of them, in scan()'s order. Program 0's map is of the game alone,
+    unless its rows name an add-on (shader_map: the profile's; PRAGMATA's re_dlc_000.pak holds 130 shaders): then those add-ons of the dump are read too. Both packers
     take this: pack_android.py, with --program or on a dump whose base/ is the program itself, and the phone's split step (DM_SPLIT_DUMP)"""
-    return list(dlc.values()) if app & 0xFF else []
+    if app & 0xFF: return list(dlc.values())
+    want = map_addons(shader_map) if shader_map else set()
+    return [p for tid, p in dlc.items() if dlc_index(tid, app) in want]
 
 
 def data_patch_of(d, tid):

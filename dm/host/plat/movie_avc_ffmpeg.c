@@ -84,7 +84,7 @@ static int open_codec(mavc *a) {
     a->c->thread_type = FF_THREAD_SLICE; a->c->thread_count = 4;   // slices only: frame threads would hold each picture back by a frame per thread
     int e = avcodec_open2(a->c, codec, NULL);
     if (e < 0) { if (!a->red++) LOG("[RED] movie: libavcodec does not open its H.264 decoder (%d), no pictures", e); avcodec_free_context(&a->c); return 0; }
-    LOG("[movie] AVC: libavcodec %s decoding, profile %d", av_version_info(), a->nsps > 1 ? a->sps[1] : 0);
+    LOGQ(codec, "[movie] AVC: libavcodec %s decoding, profile %d", av_version_info(), a->nsps > 1 ? a->sps[1] : 0);
     return 1;
 }
 // One decoded picture into the queue as tight NV12 of even size (the last column or row repeated for an odd one)
@@ -106,7 +106,7 @@ static void keep_picture(mavc *a, const AVFrame *f) {
         for (int x = 0; x < W / 2; x++) { int sx = x < cw ? x : cw - 1; o[2 * x] = u[sx]; o[2 * x + 1] = v[sx]; }
     }
     if (a->nq == QMAX) { if (!a->red++) LOG("[RED] movie: AVC picture queue full, dropping the oldest picture"); free(a->q[0].nv12); memmove(a->q, a->q + 1, --a->nq * sizeof a->q[0]); }
-    if (!a->ph) LOG("[movie] AVC output: %d×%d, %s %s range (SPS matrix %d range %d)", w, h, mavc_bt709(a, h) ? "BT.709" : "BT.601", mavc_full(a) ? "full" : "limited", a->col.matrix, a->col.full);
+    if (!a->ph) LOGQ(codec, "[movie] AVC output: %d×%d, %s %s range (SPS matrix %d range %d)", w, h, mavc_bt709(a, h) ? "BT.709" : "BT.601", mavc_full(a) ? "full" : "limited", a->col.matrix, a->col.full);
     a->ph = h;
     a->q[a->nq].nv12 = d; a->q[a->nq].w = W; a->q[a->nq].h = H; a->q[a->nq].pts = f->pts; a->nq++;
 }

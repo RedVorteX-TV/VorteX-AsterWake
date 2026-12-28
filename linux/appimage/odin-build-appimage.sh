@@ -42,11 +42,15 @@ VER=$(git -C "$ROOT" describe --tags --always 2>/dev/null | sed 's/^v//'); VER=$
 
 # Vela's FSR 4 provider for the DLSS stand-in (Elden Ring's upscaler option): fetched once (pinned commit), not committed; the hosts see it when configured
 sh "$ROOT/linux/tools/fetch-vela-provider.sh" || echo "[RED] Vela's FSR 4 provider could not be fetched (network?): this image has no Vela FSR 4"
+# FFmpeg's H.264 decoder (linux/build-ffmpeg.sh), linked into the hosts: without it a game that waits for a movie's picture stops there (PRAGMATA's opening)
+FF="$ROOT/linux/build/ffmpeg/out"
+[ -f "$FF/lib/libavcodec.a" ] && [ -f "$FF/lib/libavutil.a" ] || NX_NATIVE=1 sh "$ROOT/linux/build-ffmpeg.sh" || { echo "[RED] FFmpeg's H.264 decoder did not build"; exit 1; }
 for id in $IDS; do
   echo "== host $id"
   B="$ROOT/linux/build/$id"
   [ ! -f "$B/build.ninja" ] || [ ! -f "$ROOT/dm/third_party/fsr4vk/COMMIT" ] || grep -q velafsr4 "$B/build.ninja" || cmake "$B" >/dev/null   # provider fetched after the last configure
-  [ -f "$B/build.ninja" ] || CC=clang CXX=clang++ cmake -S "$ROOT/linux/host" -B "$B" -G Ninja -DCMAKE_ASM_COMPILER=clang -DGAME="$id" -DNX_SYSROOT=/usr >/dev/null
+  [ ! -f "$B/build.ninja" ] || grep -q movie_avc_ffmpeg "$B/build.ninja" || cmake -DNX_FFMPEG="$FF" "$B" >/dev/null   # configured before FFmpeg was there
+  [ -f "$B/build.ninja" ] || CC=clang CXX=clang++ cmake -S "$ROOT/linux/host" -B "$B" -G Ninja -DCMAKE_ASM_COMPILER=clang -DGAME="$id" -DNX_SYSROOT=/usr -DNX_FFMPEG="$FF" >/dev/null
   ninja -C "$B" > "$B/ninja.log" 2>&1 || { grep -E "error|FAILED" "$B/ninja.log" | head -30; echo "[RED] the host did not build (all of it: $B/ninja.log)"; exit 1; }; tail -1 "$B/ninja.log"
 done
 
@@ -79,6 +83,7 @@ if command -v rsvg-convert >/dev/null; then rsvg-convert -w 256 -h 256 "$ROOT/an
 else cp "$ROOT/android/app/src/main/res/drawable-nodpi/ic_launcher_foreground.png" "$APPDIR/asterwake.png"; fi
 cp "$ROOT/LICENSE" "$APPDIR/" 2>/dev/null || true
 cp "$ROOT/linux/README.md" "$APPDIR/README.md"
+mkdir -p "$APPDIR/usr/share/licenses/ffmpeg"; cp "$ROOT/linux/build/ffmpeg/src/COPYING.LGPLv2.1" "$ROOT/linux/build/ffmpeg/src/LICENSE.md" "$APPDIR/usr/share/licenses/ffmpeg/"
 mkdir -p "$APPDIR/usr/share/asterwake"; cp "$ROOT/linux/tools/asterwake-governor" "$ROOT/linux/tools/install-governor-helper.sh" "$ROOT/linux/appimage/asterwake-gpumem" "$ROOT/linux/appimage/install-gpumem-helper.sh" "$APPDIR/usr/share/asterwake/"
 
 # the source Prepare downloads (see the top of this file)

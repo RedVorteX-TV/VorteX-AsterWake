@@ -25,7 +25,9 @@
 #include "hle_movie_avc.h"   // H.264 through the platform decoder
 #include "hle_movie_av1.h"   // AV1 on VideoToolbox
 
-#ifdef __ANDROID__
+#if defined(NX_FFMPEG)
+#define CV_H264_BACKEND "libavcodec"
+#elif defined(__ANDROID__)
 #define CV_H264_BACKEND "MediaCodec"
 #else
 #define CV_H264_BACKEND "VideoToolbox"

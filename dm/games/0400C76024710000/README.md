@@ -28,6 +28,10 @@ There is no game-specific patch and no rewriter cut. The profile is the NSP scri
 
 Measured on the M4 Pro, in a 1920x1080 window: 60 fps at the title, 44 to 52 fps walking through the station's first rooms over four runs, with pipelines still compiling in the background. Whether the game's own target there is 60 or 30 is not known.
 
+## On the Odin 3 (Linux, Vulkan replay)
+
+Plays since 2026-12-28 from the opening movie to the station's first rooms, on Turnip; notes in [ODIN-VELA.md](ODIN-VELA.md). What it needed beside the shared code: `vk_raw_page 1`, `vk_ring_idle 1024` and `vk_fs_early 1` in `game.tsv`.
+
 ## Found on this game
 
 - A registered build without the profile's DLC stops at the shader split: resolved; `re_dlc_000.pak` holds 45 of the game's shaders, which are now the game's rows in `shader_map.tsv` (36,779 shaders with the DLC, 36,649 without). `shader_optional.tsv` names the 130 shaders that only the DLC has, so a dump without it is prepared without them; a dump with it has its add-on split too (it was refused as "of another version or incomplete").

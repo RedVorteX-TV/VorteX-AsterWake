@@ -81,11 +81,11 @@ If the shader format changed it tells you to Prepare each game again.
   - Without Vela: *ZeroFG frame generation (2×)*, on the GPU, no Lossless.dll needed.
 - Only update 1.0.1 of the game is supported. Details and measurements: [notes](dm/games/0400F5802371E000/README.md).
 
-**PRAGMATA (new in 1.0.14, NOT PLAYABLE YET)**
+**PRAGMATA (new in 1.0.14, EXPERIMENTAL)**
 
 > [!WARNING]
-> PRAGMATA is prepared and starts on the Odin 3, but **the screen stays black** at its opening movie (the H.264 movie is not
-> decoded). Nothing past that point has been seen yet.
+> Tested from the opening movie to the station's first rooms, a few minutes of play. **It runs at 15-24 FPS** walking (60 at the
+> title). Combat and the rest of the game are untested.
 
 - Memory layout, low-RAM settings and shader tables from [KintsugiVK/pragmata-android-lab](https://github.com/KintsugiVK/pragmata-android-lab)
   (MIT), with the same Vela FSR 4 and FrameGen options as Elden Ring. Update **v196608** only. Notes, in Spanish:
@@ -118,14 +118,14 @@ If the shader format changed it tells you to Prepare each game again.
 
 ## Games
 
-The AppImage builds every game upstream supports (13 Switch 2 profiles) plus Elden Ring Tarnished Edition and PRAGMATA (untested). The untested ones carry the host options measured
+The AppImage builds every game upstream supports (13 Switch 2 profiles) plus Elden Ring Tarnished Edition and PRAGMATA. The untested ones carry the host options measured
 with Ocarina of Time on the Odin 3.
 
 | Game | On the Odin 3 |
 |---|---|
 | The Legend of Zelda: Ocarina of Time (`0400486024DEC000`) | Tested: 43-45 fps standing in Kokiri Forest and about 58 in Castle Town with a 60 fps cap; 28-29 fps average on a 50 s walk at the 30 fps cap ([notes](dm/games/0400486024DEC000/README.md)) |
 | ELDEN RING Tarnished Edition (`0400F5802371E000`) | Experimental, tested: steady 40 FPS (40 cap), FSR 4 on the NPU 37.6-40 FPS, about 70 shown with Vela FrameGen ([notes](dm/games/0400F5802371E000/README.md)) |
-| PRAGMATA (`0400C76024710000`) | **Not playable yet**: starts, black screen at the opening movie ([notes, in Spanish](dm/games/0400C76024710000/ODIN-VELA.md)) |
+| PRAGMATA (`0400C76024710000`) | Experimental: movie, menus, intro and first rooms; 15-24 FPS walking ([notes, in Spanish](dm/games/0400C76024710000/ODIN-VELA.md)) |
 | Mario Kart World (`0400C3F00006E000`) | Tuned for the Odin 3 (background pipelines, cache saves) |
 | Donkey Kong Bananza, Fire Emblem Fortune's Weave, Pokémon Pokopia, Star Fox, Mario Tennis Fever, Fast Fusion, Hyrule Warriors: Age of Imprisonment, Kirby Air Riders, Super Mario Bros. Wonder (Switch 2 Edition), Splatoon Raiders and the rest of the [games table](dm/games/README.md#games) | Built, not tested on the Odin 3 yet |
 
@@ -154,7 +154,7 @@ details in [ODIN.md](linux/ODIN.md#measured-ocarina-of-time-2026-12-10).
 
 - **[1.0.14](https://github.com/RedVorteX-TV/vortex-asterwake/releases/tag/Asterwake-armada-1.0.14)** (2026-12-28): Elden Ring at 720p and 24 GPU submission slots, tessellation fix, smaller Prepare
   download with a *Game profiles* page, saves copied before an update or Prepare, Mario Kart World 1.9.0 (not played) and
-  **PRAGMATA, not playable yet** (black at its opening movie). Fixed: Prepare for PRAGMATA (its DLC is read, 36,715 of 36,779 shaders build), Elden Ring closing when Melina's cutscene is skipped (from elden-native 0.25), and Prepare
+  **PRAGMATA, experimental** (15-24 FPS in the first rooms). Fixed: Prepare for PRAGMATA (its DLC is read, all 36,779 shaders build), Prepare uses several cores for shaders, Elden Ring closing when Melina's cutscene is skipped (from elden-native 0.25), and Prepare
   stopping with `No module named pip` after an ArmadaOS update (it now has its own Python 3.14 and repairs itself).
 - **[1.0.13](https://github.com/RedVorteX-TV/vortex-asterwake/releases/tag/Asterwake-armada-1.0.13)** (2026-12-18): **Elden Ring Tarnished Edition** (experimental): elden-native 0.23,
   3D resolution options, 40 FPS mode, Vela's FSR 4 on the NPU, Vela FrameGen with the game's motion vectors and ZeroFG.

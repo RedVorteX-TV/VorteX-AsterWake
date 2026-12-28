@@ -81,11 +81,11 @@ preparar cada juego.
   - Sin Vela: *ZeroFG frame generation (2×)*, por GPU, sin Lossless.dll.
 - Solo se admite la actualización 1.0.1 del juego. Detalles y medidas: [notas, en inglés](dm/games/0400F5802371E000/README.md).
 
-**PRAGMATA (nuevo en la 1.0.14, AÚN NO JUGABLE)**
+**PRAGMATA (nuevo en la 1.0.14, EXPERIMENTAL)**
 
 > [!WARNING]
-> PRAGMATA se prepara y arranca en la Odin 3, pero **la pantalla se queda en negro** en el vídeo inicial (el H.264 no se
-> decodifica). Todavía no se ha visto nada más allá de ese punto.
+> Se ha probado desde el vídeo inicial hasta las primeras salas de la estación, unos minutos de juego. **Va a 15-24 FPS** andando
+> (el título, a 60). No se han probado los combates ni el resto del juego.
 
 - Memoria, ajustes para poca RAM y tablas de shaders de [KintsugiVK/pragmata-android-lab](https://github.com/KintsugiVK/pragmata-android-lab)
   (MIT), con las mismas opciones de FSR 4 y FrameGen de Vela que Elden Ring. Solo la actualización **v196608**. Notas:
@@ -121,14 +121,14 @@ preparar cada juego.
 
 ## Juegos
 
-El AppImage incluye todos los juegos que admite el original (13 perfiles de Switch 2) más Elden Ring Tarnished Edition y PRAGMATA (sin probar). Los no probados llevan las opciones
+El AppImage incluye todos los juegos que admite el original (13 perfiles de Switch 2) más Elden Ring Tarnished Edition y PRAGMATA. Los no probados llevan las opciones
 que se midieron con Ocarina of Time en la Odin 3.
 
 | Juego | En la Odin 3 |
 |---|---|
 | The Legend of Zelda: Ocarina of Time (`0400486024DEC000`) | Probado: 43-45 fps quieto en el Bosque Kokiri y unos 58 en la Ciudadela con límite a 60 fps; 28-29 fps de media en un paseo de 50 s con límite a 30 ([notas, en inglés](dm/games/0400486024DEC000/README.md)) |
 | ELDEN RING Tarnished Edition (`0400F5802371E000`) | Experimental, probado: 40 FPS estables (límite a 40), FSR 4 en la NPU 37,6-40 FPS, unos 70 en pantalla con el FrameGen de Vela ([notas, en inglés](dm/games/0400F5802371E000/README.md)) |
-| PRAGMATA (`0400C76024710000`) | **Aún no jugable**: arranca, pantalla en negro en el vídeo inicial ([notas](dm/games/0400C76024710000/ODIN-VELA.md)) |
+| PRAGMATA (`0400C76024710000`) | Experimental: vídeo, menús, introducción y primeras salas; 15-24 FPS andando ([notas](dm/games/0400C76024710000/ODIN-VELA.md)) |
 | Mario Kart World (`0400C3F00006E000`) | Ajustado para la Odin 3 (pipelines en segundo plano, guardado de la caché) |
 | Donkey Kong Bananza, Fire Emblem Fortune's Weave, Pokémon Pokopia, Star Fox, Mario Tennis Fever, Fast Fusion, Hyrule Warriors: Age of Imprisonment, Kirby Air Riders, Super Mario Bros. Wonder (Nintendo Switch 2 Edition), Splatoon Raiders y el resto de la [tabla de juegos](dm/games/README.md#games) | Incluidos, todavía sin probar en la Odin 3 |
 
@@ -158,7 +158,7 @@ misma versión sin él; los detalles están en [ODIN.md](linux/ODIN.md#measured-
 
 - **[1.0.14](https://github.com/RedVorteX-TV/vortex-asterwake/releases/tag/Asterwake-armada-1.0.14)** (28-12-2026): Elden Ring a 720p y 24 envíos a la GPU, arreglo de la teselación, «Prepare» con menos
   descarga y página *Game profiles*, copia de las partidas antes de actualizar o preparar, Mario Kart World 1.9.0 (sin jugar) y
-  **PRAGMATA, aún no jugable** (en negro en el vídeo inicial). Arreglado: «Prepare» de PRAGMATA (lee su DLC, salen 36.715 de 36.779 shaders), el cierre de Elden Ring al saltar la cinemática de Melina (de elden-native 0.25) y
+  **PRAGMATA, experimental** (15-24 FPS en las primeras salas). Arreglado: «Prepare» de PRAGMATA (lee su DLC, salen sus 36.779 shaders), «Prepare» usa varios núcleos para los shaders, el cierre de Elden Ring al saltar la cinemática de Melina (de elden-native 0.25) y
   «Prepare», que se paraba con `No module named pip` tras actualizar ArmadaOS (ahora lleva su propio Python 3.14 y se repara solo).
 - **[1.0.13](https://github.com/RedVorteX-TV/vortex-asterwake/releases/tag/Asterwake-armada-1.0.13)** (18-12-2026): **Elden Ring Tarnished Edition** (experimental): elden-native 0.23,
   opciones de resolución 3D, modo de 40 FPS, FSR 4 de Vela en la NPU, FrameGen de Vela con los vectores del juego y ZeroFG.

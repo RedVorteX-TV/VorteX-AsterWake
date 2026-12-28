@@ -96,6 +96,8 @@ setup() {
 # linux/tools/xlate-nuget.sha512 before they are used
 TREE=$(cd "$ROOT/dm/gfx/tools" && python3 xlate_tree.py 2>/dev/null) || TREE=
 XLIB="$ENV/xlate/$TREE/libdmsh_xlate.so"
+# (the AppImage carries the library of the tree it names, in the same layout: DM_XLATE_DIR; one built here comes first)
+[ -f "$XLIB" ] || [ -z "$DM_XLATE_DIR" ] || [ -z "$TREE" ] || [ ! -f "$DM_XLATE_DIR/$TREE/libdmsh_xlate.so" ] || XLIB="$DM_XLATE_DIR/$TREE/libdmsh_xlate.so"
 # SPIRV-Tools' shared library: SPIRV_VAL when it names one (a build of its own: Debian and Ubuntu package only the programs), else the system's
 spirv_lib() { case "$SPIRV_VAL" in *.so|*.so.*) [ -f "$SPIRV_VAL" ] && { echo "$SPIRV_VAL"; return; } ;; esac; { ldconfig -p 2>/dev/null | awk '/libSPIRV-Tools-shared\.so /{print $NF; exit}'; ls /usr/lib64/libSPIRV-Tools-shared.so /usr/lib/libSPIRV-Tools-shared.so /usr/lib/*-linux-gnu/libSPIRV-Tools-shared.so 2>/dev/null; } | head -1; }
 lib() {
@@ -154,7 +156,7 @@ case "$1" in
   *) if ! venv_ok || [ ! -x "$WRAP" ]; then setup; fi   # (an if, not a || list: set -e must hold in setup)
      PATH="$ENV/venv/bin:$PATH"; export PATH   # (pack_android.py's shader steps look for python3.14 on PATH: this one, not a newer system Python)
      [ -n "$DM_ER_DCX_LIB" ] || { DM_ER_DCX_LIB=$(dcx) && export DM_ER_DCX_LIB || unset DM_ER_DCX_LIB; }
-     SV=$(spirv_lib)
+     SV=$(spirv_lib); [ -n "$SV" ] || [ ! -f "${DM_SPIRV_LIB:-/nonexistent}" ] || SV=$DM_SPIRV_LIB   # (DM_SPIRV_LIB: the AppImage's copy)
      if [ -n "$TREE" ] && [ -f "$XLIB" ] && [ -n "$SV" ]; then
        n=$(nproc 2>/dev/null || echo 4); [ "$n" -gt 12 ] && n=12   # (measured up to 12)
        echo "shader build: the translator and SPIRV-Tools libraries, ${DMSH_VK_PROCS:-$n} worker interpreters"

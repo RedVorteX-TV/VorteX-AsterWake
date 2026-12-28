@@ -1,6 +1,6 @@
 # PRAGMATA en la Odin 3 con Vela: notas para la sesión de Claude Code
 
-Escrito el 2026-12-27, sobre la rama `elden-ring` (`7d70e7f`). **No se ha ejecutado nunca con el juego.** Comprobado: el perfil carga, pasan sus tests
+Escrito el 2026-12-27, sobre la rama `elden-ring` (`7d70e7f`). Lo que sigue hasta «Estado» es de antes de tener el juego. Comprobado entonces: el perfil carga, pasan sus tests
 y el host de este título compila para aarch64 con el proveedor de Vela (`NX_FSR4`). El enlazado se hizo con bibliotecas del sistema simuladas.
 
 ## Empieza aquí
@@ -23,9 +23,16 @@ Odin (previsto para el 28 de diciembre). El objetivo es dejar la AppImage lista 
 
 ## Estado (2026-12-28)
 
-- Prepare completo en la Odin: 36.779 shaders encontrados (DLC incluido), 36.715 correctos. Fallan 64: 55 en spirv-val (`OpLoad Result Type`) y 9 sin traducir (mesh).
-- Primer arranque: llega a 60 FPS con la pantalla en negro, y pulsar A no lo salta. En el log: `movie: AVC has no SPS / PPS, no pictures` y `nn::codec H.264 … could not decode a packet`.
-  Siguiente paso: por qué `Initialize` de H.264 (`dm/host/hle_codec_video.c`) no recibe los parámetros. También `virtual pool …: aliasing physical pool pages is not yet on Android`.
+Probado en la Odin 3 (Turnip, Mesa 26.3.1), sin FSR 4 ni FrameGen: vídeo inicial, título, menús, partida nueva, introducción y las primeras salas de la
+estación, unos 4 minutos andando sin cuelgues. Título a 60 FPS; andando, 15-24. Sin probar: combates, el resto del juego, FSR 4 y FrameGen de Vela.
+
+- Prepare: salen los 36.779 shaders (DLC incluido). Versión de shaders `eb8292a16eb1`: un pack anterior se tiene que preparar de nuevo.
+- Lo que lo impedía, cada cosa en `docs/reference`: el vídeo H.264 (FFmpeg enlazado en cada host), los punteros a memoria virtual dispersa (`vk_raw_page`), los
+  búferes repartidos en páginas sueltas (`nvn-objects.md`, «Buffers over sparse pools»), el reparto de trabajo del descarte (`vk_ring_idle`) y los materiales a
+  pantalla completa (`vk_fs_early`).
+- Rendimiento en la primera sala: de 9 a 24 FPS con `vk_ring_idle` y `vk_fs_early`; la GPU tarda unos 26 ms. Ahora limita la CPU: el hilo `vk-replay` tarda unos
+  40 ms por fotograma en grabar los comandos.
+- Para saltar la introducción: pulsar un botón y mantener X.
 
 ## Qué cambia
 
@@ -35,7 +42,6 @@ Odin (previsto para el 28 de diciembre). El objetivo es dejar la AppImage lista 
 - `linux/appimage/linux-games`: PRAGMATA entra en la AppImage.
 
 Origen de la memoria y las tablas: [KintsugiVK/pragmata-android-lab](https://github.com/KintsugiVK/pragmata-android-lab), commit `9cdb992`, MIT.
-No se ha tocado el código común ni las herramientas de shaders: los demás juegos no tienen que volver a prepararse.
 
 ## Orden de prueba
 

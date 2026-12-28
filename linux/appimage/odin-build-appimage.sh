@@ -69,6 +69,12 @@ cp /usr/share/licenses/spirv-tools*/LICENSE "$S/LICENSE" 2>/dev/null || true
 O="$ROOT/dm/third_party/ooz"; mkdir -p "$APPDIR/usr/lib/er_dcx"
 clang++ -shared -fPIC -O2 -g0 -fno-strict-aliasing -fwrapv -fno-strict-overflow -fvisibility=hidden -w -nostdlib++ -Wl,--no-undefined -I"$O" "$O/kraken.cpp" "$O/er_dcx.cpp" -lc -lm \
   -o "$APPDIR/usr/lib/er_dcx/liber_dcx.so" || echo "[RED] liber_dcx.so did not build: Elden Ring cannot be prepared with this image"
+# libdmsh_xlate.so: the shader translator as a library (linux-pack.sh lib: the .NET SDK and NuGet packages, pinned), so Prepare's shader build uses several cores
+# (one with the translator program: 3 hours for PRAGMATA's 36,779 shaders against 35 minutes with six). Built once per translator source tree
+XE="$ROOT/linux/build/xlate-env"; XT=$(cd "$ROOT/dm/gfx/tools" && python3 xlate_tree.py)
+[ -f "$XE/xlate/$XT/libdmsh_xlate.so" ] || NX_PACK_ENV="$XE" sh "$ROOT/linux/tools/linux-pack.sh" lib || true
+if [ -f "$XE/xlate/$XT/libdmsh_xlate.so" ]; then mkdir -p "$APPDIR/usr/lib/xlate/$XT"; cp "$XE/xlate/$XT/libdmsh_xlate.so" "$APPDIR/usr/lib/xlate/$XT/"
+else echo "[RED] libdmsh_xlate.so did not build: Prepare's shader build runs on about one core"; fi
 # Vela's FSR 4 provider (linux/tools/fetch-vela-provider.sh; GPL-3.0, AMD's weights MIT): libawvela.so in usr/lib/vela, the FSR 4.1.1 weights in usr/share/fsr4vk
 # (AppRun NX_VELA_SR). Fetched before the hosts are configured, so they build their side (linux/host/vka_vela_fsr4.cpp) too; without network the image has no FSR 4
 V="$ROOT/dm/third_party/fsr4vk"
@@ -148,5 +154,6 @@ fetch "https://github.com/AppImage/type2-runtime/releases/download/$RUNTIME_VERS
 rm -f "$OUT"/Asterwake-*-aarch64.AppImage
 IMG="$OUT/Asterwake-$VER-aarch64.AppImage"
 ARCH=aarch64 "$AIT" --appimage-extract-and-run --no-appstream --runtime-file "$RT" "$APPDIR" "$IMG" 2>&1 | tail -3
+[ -z "$NX_NO_INSTALL" ] || { ls -la "$IMG"; exit 0; }   # (NX_NO_INSTALL=1: the image stays in linux/build/appimage)
 mkdir -p "$HOME/Games"; cp "$IMG" "$HOME/Games/Asterwake-aarch64.AppImage.new"; mv "$HOME/Games/Asterwake-aarch64.AppImage.new" "$HOME/Games/Asterwake-aarch64.AppImage"
 ls -la "$IMG" "$HOME/Games/Asterwake-aarch64.AppImage"

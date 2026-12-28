@@ -37,6 +37,11 @@ if ! { ldconfig -p 2>/dev/null | grep -q 'libSDL3\.so\.0'; }; then export LD_LIB
 if ! command -v spirv-val >/dev/null && [ -x "$APPDIR/usr/lib/spirv-tools/bin/spirv-val" ]; then export PATH="$APPDIR/usr/lib/spirv-tools/bin:$PATH"; fi
 # Elden Ring's Kraken shader archives (linux/tools/linux-pack.sh, shader_split.py er_decode): the decoder built into this image
 if [ -z "$DM_ER_DCX_LIB" ] && [ -f "$APPDIR/usr/lib/er_dcx/liber_dcx.so" ]; then export DM_ER_DCX_LIB="$APPDIR/usr/lib/er_dcx/liber_dcx.so"; fi
+# the shader translator and SPIRV-Tools as libraries, so Prepare's shader build uses several cores (linux/tools/linux-pack.sh); two cores and their memory stay free
+if [ -d "$APPDIR/usr/lib/xlate" ]; then
+  export DM_XLATE_DIR="$APPDIR/usr/lib/xlate" DM_SPIRV_LIB="$APPDIR/usr/lib/spirv-tools/libSPIRV-Tools-shared.so"
+  if [ -z "$DMSH_VK_PROCS" ]; then n=$(nproc 2>/dev/null || echo 4); n=$((n > 3 ? n - 2 : 1)); [ $n -gt 6 ] && n=6; export DMSH_VK_PROCS=$n DMSH_VK_XLATE_J=$n; fi
+fi
 
 CONF="${XDG_CONFIG_HOME:-$HOME/.config}/asterwake"
 SELF=${APPIMAGE:-$0}

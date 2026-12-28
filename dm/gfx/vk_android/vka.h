@@ -156,6 +156,7 @@ typedef struct {
     uint32_t guest_type, local_type, upload_type;   // guest RAM (DEVICE_LOCAL|HOST_VISIBLE|HOST_COHERENT|HOST_CACHED, or the nearest), images, upload arenas
     VkSemaphore tl;                                 // the timeline: value n = submission n has completed
     pthread_mutex_t qmu;                            // the queue is shared by the submit and present threads
+    int sparse_buf;                                 // a buffer over a sparse virtual pool can be made (vka_sparse.c vks_buf_run): binding on the queue, buffer residency, aliased memory
     int sparse_res;                                 // sparse residency images can be made (vka_sparse.c): binding on the queue, 2D residency, standard block shape, strict non-resident reads
     uint64_t tl_queued;                             // the highest timeline value a vkQueueSubmit so far signals (under qmu): what a later submission on the queue may wait for
     int tl_host;                                    // the GPU signals no timeline: submissions get fences and the host signals their values (vka_dev.c "Host-signalled timelines")
@@ -293,6 +294,9 @@ uint32_t vks_tiled(const vks_img *s);               // image levels bound tile b
 uint64_t vks_img_bytes(vks_img *s);
 void vks_free(vks_img *s);                          // img_destroy, before vkDestroyImage
 void vks_queue_locked(uint32_t *nw, VkSemaphore *ws, uint64_t *wv, VkPipelineStageFlags *wst);   // before a vkQueueSubmit of the replay or an upload batch, under V.qmu
+uint64_t vks_buf_run(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off);   // an address of a sparse virtual pool in a buffer over the pool: the bytes from there on (0: none)
+uint64_t vka_addr_mem(uint64_t a, VkDeviceMemory *mem, VkDeviceSize *off, uint64_t *id);   // vka_mem.c: the placed device memory behind a (id: its placement's own number): the bytes that follow in the same allocation
+VkBuffer vka_seg_sparse_buffer(uint64_t n);                                          // vka_mem.c: a sparse buffer of the pools' usages, no memory behind it
 void vks_stats(char *b, size_t n);
 uint64_t vks_bytes_nolock(void);
 

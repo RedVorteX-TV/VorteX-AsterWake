@@ -847,6 +847,7 @@ DM_VK_RANGE_WATCH_FROM	developer	Diagnostics			text			both
 DM_VK_RANGE_WATCH_LINES	developer	Diagnostics			text			both							
 DM_VK_RAWLOAD	developer	Diagnostics			text			both							
 DM_VK_RAWLOAD_SPV	internal	Diagnostics			text			both						test harness	
+DM_VK_RAWPAGE	developer	Graphics			text			both							
 DM_VK_RC_GPU	advanced	Performance	GPU occlusion culling	the game is slow where much is hidden behind walls or hills (the GPU skips hidden draws itself)	toggle	Off=0;On=1	Off; Ocarina of Time's profile recommends it on the Adreno 740 with Turnip (Game settings)	both	Measured on Ocarina of Time with the Turnip driver only.			0100152000022000,01006F8002326000,0100B99019412000,0100F2C0115B6000,040015100B514001,0400380020056000,0400486024DEC000,040074A01BF12000,0400C3F00006E000	slow;fps		
 DM_VK_RC_LOG	developer	Diagnostics			text			both							
 DM_VK_RC_LOG_FROM	developer	Diagnostics			text			both							
@@ -859,6 +860,7 @@ DM_VK_REPLAY_HOT	developer	Performance			text			both
 DM_VK_REPLAY_NICE	developer	Graphics			text			both							
 DM_VK_RESOLVE_FIT	advanced	Graphics	Fit MSAA resolves	Menus or scenes appear garbled when resolving into a smaller image.	choice	Off=0;On=1	On	both							live
 DM_VK_REUP_LOG	developer	Diagnostics			text			both							
+DM_VK_RING_IDLE	developer	Graphics			text			both							
 DM_VK_ROWS	developer	Graphics			text			both							
 DM_VK_RP_AREA	developer	Graphics			text			both							
 DM_VK_RP_SHARED	developer	Graphics			text			both							
@@ -887,6 +889,7 @@ DM_VK_SKIP_NDVE	developer	Diagnostics			text			both
 DM_VK_SKIP_WARN	advanced	Diagnostics	Skipped-work notice	the notice "Part of the picture is not drawn" appears and you want it off (0) or only for larger gaps	number	0..100 %|0,5,10,25	5 %	both							
 DM_VK_SPARSE_DENSE_MB	developer	Graphics			text			both							
 DM_VK_SPARSE_LEVELS	developer	Graphics			text			both							
+DM_VK_SPARSE_BUF	developer	Graphics			text			both							
 DM_VK_SPARSE_RES	developer	Graphics			text			both							
 DM_VK_SPARSE_RES_MB	developer	Graphics			text			both							
 DM_VK_SPEC_FOLD	developer	Graphics			text			both							

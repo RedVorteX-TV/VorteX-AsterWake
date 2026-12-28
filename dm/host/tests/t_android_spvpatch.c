@@ -54,6 +54,21 @@ static const uint32_t GS_CULL_STREAM[223] = {
     0x00000009, 0x00000023, 0x00000022, 0x0003003e, 0x00000021, 0x00000023, 0x000200dc, 0x0000000e, 0x00060041, 0x00000014, 0x00000024, 0x00000003,
     0x00000013, 0x00000011, 0x0004003d, 0x00000009, 0x00000025, 0x00000024, 0x0003003e, 0x00000021, 0x00000025, 0x000200dc, 0x0000000e, 0x000200dd,
     0x0000000e, 0x000200f9, 0x0000001d, 0x000200f8, 0x0000001d, 0x000100fd, 0x00010038};
+// A compute shader whose lanes take slots of a work ring with OpAtomicUMin(slot, 0) in a loop they leave when its counter is 0 (assembled with spirv-as)
+static const uint32_t CS_RING[155] = {
+    0x07230203, 0x00010000, 0x00070000, 0x0000001a, 0x00000000, 0x00020011, 0x00000001, 0x0003000e, 0x00000000, 0x00000001, 0x0005000f, 0x00000005,
+    0x00000001, 0x6e69616d, 0x00000000, 0x00060010, 0x00000001, 0x00000011, 0x00000020, 0x00000001, 0x00000001, 0x00040047, 0x00000002, 0x00000006,
+    0x00000004, 0x00050048, 0x00000003, 0x00000000, 0x00000023, 0x00000000, 0x00030047, 0x00000003, 0x00000003, 0x00040047, 0x00000004, 0x00000022,
+    0x00000000, 0x00040047, 0x00000004, 0x00000021, 0x00000000, 0x00020013, 0x00000005, 0x00030021, 0x00000006, 0x00000005, 0x00040015, 0x00000007,
+    0x00000020, 0x00000000, 0x00020014, 0x00000008, 0x0004002b, 0x00000007, 0x00000009, 0x00000000, 0x0004002b, 0x00000007, 0x0000000a, 0x00000001,
+    0x0004002b, 0x00000007, 0x0000000b, 0x00000200, 0x0003001d, 0x00000002, 0x00000007, 0x0003001e, 0x00000003, 0x00000002, 0x00040020, 0x0000000c,
+    0x00000002, 0x00000003, 0x00040020, 0x0000000d, 0x00000002, 0x00000007, 0x0004003b, 0x0000000c, 0x00000004, 0x00000002, 0x00050036, 0x00000005,
+    0x00000001, 0x00000000, 0x00000006, 0x000200f8, 0x0000000e, 0x000200f9, 0x0000000f, 0x000200f8, 0x0000000f, 0x000400f6, 0x00000010, 0x00000011,
+    0x00000000, 0x000200f9, 0x00000012, 0x000200f8, 0x00000012, 0x00060041, 0x0000000d, 0x00000013, 0x00000004, 0x00000009, 0x0000000b, 0x000700f1,
+    0x00000007, 0x00000014, 0x00000013, 0x0000000a, 0x00000009, 0x00000009, 0x000500aa, 0x00000008, 0x00000015, 0x00000014, 0x00000009, 0x000300f7,
+    0x00000016, 0x00000000, 0x000400fa, 0x00000015, 0x00000017, 0x00000016, 0x000200f8, 0x00000017, 0x000200f9, 0x00000010, 0x000200f8, 0x00000016,
+    0x00060041, 0x0000000d, 0x00000018, 0x00000004, 0x00000009, 0x0000000a, 0x000700ed, 0x00000007, 0x00000019, 0x00000018, 0x0000000a, 0x00000009,
+    0x00000009, 0x000200f9, 0x00000011, 0x000200f8, 0x00000011, 0x000200f9, 0x0000000f, 0x000200f8, 0x00000010, 0x000100fd, 0x00010038};
 static int g_fail;
 #define CHECK(c, ...) do { if (!(c)) { g_fail++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
 static int have_val(void) { return system("spirv-val --version >/dev/null 2>&1") == 0; }
@@ -323,6 +338,21 @@ int main(void) {
             5u << 16 | 65, 4, 10, 8, 7, 3u << 16 | 62, 10, 11,  // w
             1u << 16 | 253, 1u << 16 | 56};
         CHECK(!vka_spv_fout_comps(zw, sizeof zw / 4, m) && m[0] == 0xc, "stores into z and w only: mask %x", m[0]);
+    }
+    {   // A work ring's idle lanes leave after a number of empty takes (vka_spv_ring_idle, the profile's vk_ring_idle)
+        size_t rn = sizeof CS_RING / 4; uint32_t *r = vka_spv_ring_idle(CS_RING, rn, 1024, &on, err, sizeof err);
+        CHECK(r, "the ring's loop rewritten: %s", err);
+        if (r) {
+            CHECK(count_op(r, on, 237) == 1 && count_op(r, on, 246) == 1 && count_op(r, on, 248) == count_op(CS_RING, rn, 248), "the same take, loop and blocks");
+            CHECK(count_op(r, on, 250) == count_op(CS_RING, rn, 250) + 1 && count_op(r, on, 249) + 1 == count_op(CS_RING, rn, 249), "the back edge is conditional now");
+            CHECK(count_op(r, on, 169) == 1 && count_op(r, on, 62) == 1, "one counter, set from the take's result");
+            if (val) CHECK(validate(r, on, "work ring (idle lanes leave)"), "valid SPIR-V");
+            free(r);
+        }
+        static uint32_t two[sizeof CS_RING / 4]; memcpy(two, CS_RING, sizeof two);   // not a ring: the take's value is not 0
+        for (size_t i = 5; i < rn; i += two[i] >> 16) if ((two[i] & 0xffff) == 237) two[i + 6] = two[i + 4];
+        CHECK(!vka_spv_ring_idle(two, rn, 1024, &on, err, sizeof err) && !err[0], "an OpAtomicUMin of another value is left alone: %s", err);
+        CHECK(!vka_spv_ring_idle(SPV_TRI_FRAG, sizeof SPV_TRI_FRAG / 4, 1024, &on, err, sizeof err) && !err[0], "a pixel shader is left alone: %s", err);
     }
     {   // A pixel shader's NaN / infinite colour outputs written as 0 (vka_spv_fout_finite, the profile's fs_nan_zero): the selftest's whole vec4 store, and component stores
         size_t fn = sizeof SPV_TRI_FRAG / 4; int sites = -1;

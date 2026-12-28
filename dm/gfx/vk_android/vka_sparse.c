@@ -13,6 +13,10 @@
 // bound before the copies that fill them and the draws that read them. A batch that fails keeps its binds (and the slots its unbinds free) for the next one. A slot unbound is reused only by a later batch; a tile block is freed once empty and the batch that emptied it has run. No aliasing (a slot is one tile of one image):
 // the phone has no sparseResidencyAliased.
 // DM_VK_SPARSE_RES=0: dense images as before (read once)
+//
+// Buffers over the sparse pools (vks_buf_run; needs sparseResidencyBuffer and sparseResidencyAliased, which Turnip has and Qualcomm's driver lacks): a VkBuffer as large as the
+// pool, each mapped page of 64 KiB bound to the placed memory of the physical pool behind it, so a binding that crosses pages mapped from different places is whole
+// (docs/reference/nvn-objects.md "Buffers over sparse pools"). The page table is compared with what is bound when a mapping or a placement changed. DM_VK_SPARSE_BUF=0: as before
 #if defined(__ANDROID__)
 #include "vka.h"
 #include <stdlib.h>
@@ -36,6 +40,8 @@ static VkSemaphore g_stl; static uint64_t g_sval, g_sig;   // the sparse timelin
 typedef struct { vks_img *s; uint64_t seq; VkSparseImageMemoryBind b; } pimg;   // pending binds, with the image they bind into and their order
 typedef struct { vks_img *s; uint64_t seq; VkSparseMemoryBind b; } popq;
 static uint64_t g_seq;
+typedef struct { VkBuffer buf; VkSparseMemoryBind b; } pbuf;   // pending binds of the buffers over sparse pools, in the order they were made
+static pbuf *g_pb; static uint32_t g_npb, g_cpb;
 static pimg *g_pi; static uint32_t g_npi, g_cpi;
 static popq *g_po; static uint32_t g_npo, g_cpo;
 static uint32_t *g_rel; static uint32_t g_nrel, g_crel;   // slots that pending binds unbind: given back once their batch is queued
@@ -45,6 +51,13 @@ static int grow(void **p, uint32_t *cap, uint32_t n, size_t sz) {
     uint32_t c = *cap ? *cap * 2 : 256; void *q = realloc(*p, (size_t)c * sz); if (!q) return 0; *p = q; *cap = c; return 1;
 }
 
+static int stl_make(void) {   // caller holds g_ks
+    if (g_stl) return 1;
+    VkSemaphoreTypeCreateInfo st = {VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO, .semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE};
+    VkSemaphoreCreateInfo sci = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, .pNext = &st};
+    if (vk.vkCreateSemaphore(V.dev, &sci, NULL, &g_stl)) { g_stl = VK_NULL_HANDLE; return 0; }
+    return 1;
+}
 int vks_on(void) { static int on = -1; if (on < 0) { const char *e = getenv("DM_VK_SPARSE_RES"); on = V.sparse_res && !(e && atoi(e) == 0); } return on; }
 
 // Sparse address space (sparseAddressSpaceSize: 4095 MiB on the Adreno 840, less than Mario Kart World's arrays span at full size), taken by each image's virtual size
@@ -163,11 +176,7 @@ vks_img *vks_new(VkImage img, uint32_t type, uint32_t w, uint32_t h, uint32_t le
     if (!s->slot || !s->tail) { free(s->slot); free(s->tail); free(s); return NULL; }
     int ok = 1;
     pthread_mutex_lock(&g_ks);
-    if (!g_stl) {
-        VkSemaphoreTypeCreateInfo st = {VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO, .semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE};
-        VkSemaphoreCreateInfo sci = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, .pNext = &st};
-        if (vk.vkCreateSemaphore(V.dev, &sci, NULL, &g_stl)) { g_stl = VK_NULL_HANDLE; ok = 0; VRED("sparse timeline not made: dense images instead"); }
-    }
+    if (!stl_make()) { ok = 0; VRED("sparse timeline not made: dense images instead"); }
     for (uint32_t ly = 0; ly < layers && ok; ly++)   // levels NVN keeps in its mip tail but Vulkan tiles: bound whole
         for (uint32_t lv = s->tiled; lv < s->mtfl && ok; lv++)
             for (uint32_t ty = 0; ty < s->nty[lv] && ok; ty++) for (uint32_t tx = 0; tx < s->ntx[lv] && ok; tx++) ok = bind_tile(s, lv, ly, tx, ty);
@@ -242,9 +251,10 @@ static int cmp_opq(const void *a, const void *b) { const popq *p = a, *q = b; CM
 void vks_queue_locked(uint32_t *nw, VkSemaphore *ws, uint64_t *wv, VkPipelineStageFlags *wst) {
     pthread_mutex_lock(&g_ks);
     if (!g_stl) { pthread_mutex_unlock(&g_ks); return; }   // no sparse image yet
-    if (vka_hung()) { g_npi = g_npo = g_nrel = 0; pthread_mutex_unlock(&g_ks); return; }   // nothing runs any more: the binds dropped (their slots are not reused either)
-    if (g_npi || g_npo) {
-        qsort(g_pi, g_npi, sizeof *g_pi, cmp_img); qsort(g_po, g_npo, sizeof *g_po, cmp_opq);
+    if (vka_hung()) { g_npi = g_npo = g_npb = g_nrel = 0; pthread_mutex_unlock(&g_ks); return; }   // nothing runs any more: the binds dropped (their slots are not reused either)
+    if (g_npi || g_npo || g_npb) {
+        if (g_npi) qsort(g_pi, g_npi, sizeof *g_pi, cmp_img);
+        if (g_npo) qsort(g_po, g_npo, sizeof *g_po, cmp_opq);
         { uint32_t j = 0; for (uint32_t i = 0; i < g_npi; i++) {
               const pimg *p = &g_pi[i], *q = i + 1 < g_npi ? &g_pi[i + 1] : NULL;
               if (q && q->s == p->s && q->b.subresource.arrayLayer == p->b.subresource.arrayLayer && q->b.subresource.mipLevel == p->b.subresource.mipLevel
@@ -256,7 +266,9 @@ void vks_queue_locked(uint32_t *nw, VkSemaphore *ws, uint64_t *wv, VkPipelineSta
         for (uint32_t i = 0; i < g_npo; i++) no += !i || g_po[i].s != g_po[i - 1].s;
         VkSparseImageMemoryBindInfo *ii = calloc(ni + 1, sizeof *ii); VkSparseImageOpaqueMemoryBindInfo *oi = calloc(no + 1, sizeof *oi);
         VkSparseImageMemoryBind *ib = malloc(((size_t)g_npi + 1) * sizeof *ib); VkSparseMemoryBind *ob = malloc(((size_t)g_npo + 1) * sizeof *ob);
-        if (ii && oi && ib && ob) {
+        VkSparseBufferMemoryBindInfo *bfi = calloc((size_t)g_npb + 1, sizeof *bfi); uint32_t nbf = 0;
+        if (ii && oi && ib && ob && bfi) {
+            for (uint32_t i = 0; i < g_npb; i++) { bfi[nbf].buffer = g_pb[i].buf; bfi[nbf].bindCount = 1; bfi[nbf++].pBinds = &g_pb[i].b; }
             // Everything handed to the queue before: an empty submission signals g_sig + 1 once all of it (and the batch before, which it waits for: a timeline's values are
             // signalled in order) is done. vkQueueBindSparse does not wait for earlier submissions by itself, and replay parts and upload batches do not all signal V.tl
             uint64_t pre = g_sig + 1, n = pre + 1;
@@ -271,7 +283,7 @@ void vks_queue_locked(uint32_t *nw, VkSemaphore *ws, uint64_t *wv, VkPipelineSta
                 ni = 0; for (uint32_t i = 0; i < g_npi; i++) { ib[i] = g_pi[i].b; if (!i || g_pi[i].s != g_pi[i - 1].s) { ii[ni].image = g_pi[i].s->img; ii[ni].pBinds = &ib[i]; ni++; } ii[ni - 1].bindCount++; }
                 no = 0; for (uint32_t i = 0; i < g_npo; i++) { ob[i] = g_po[i].b; if (!i || g_po[i].s != g_po[i - 1].s) { oi[no].image = g_po[i].s->img; oi[no].pBinds = &ob[i]; no++; } oi[no - 1].bindCount++; }
                 VkTimelineSemaphoreSubmitInfo ti = {VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO, .waitSemaphoreValueCount = 1, .pWaitSemaphoreValues = &pre, .signalSemaphoreValueCount = 1, .pSignalSemaphoreValues = &n};
-                VkBindSparseInfo bi = {VK_STRUCTURE_TYPE_BIND_SPARSE_INFO, .pNext = &ti, .waitSemaphoreCount = 1, .pWaitSemaphores = &g_stl, .imageOpaqueBindCount = no, .pImageOpaqueBinds = oi,
+                VkBindSparseInfo bi = {VK_STRUCTURE_TYPE_BIND_SPARSE_INFO, .pNext = &ti, .waitSemaphoreCount = 1, .pWaitSemaphores = &g_stl, .bufferBindCount = nbf, .pBufferBinds = bfi, .imageOpaqueBindCount = no, .pImageOpaqueBinds = oi,
                                        .imageBindCount = ni, .pImageBinds = ii, .signalSemaphoreCount = 1, .pSignalSemaphores = &g_stl};
                 r = vk.vkQueueBindSparse(V.q, 1, &bi, VK_NULL_HANDLE);
             }
@@ -279,25 +291,100 @@ void vks_queue_locked(uint32_t *nw, VkSemaphore *ws, uint64_t *wv, VkPipelineSta
             if (r) { static _Atomic int k; if (atomic_fetch_add(&k, 1) < 8) VRED("sparse bind batch of %u tile and %u tail binds: %s %d (kept for the next submission; what is uploaded into those tiles until then is lost until the game writes them again)",
                                                                                   g_npi, g_npo, g_sig == pre ? "vkQueueBindSparse" : "the submission before it", r); }
             else {
-                g_sig = g_sval = n; g_nbatch++; g_nbinds += g_npi + g_npo;
+                g_sig = g_sval = n; g_nbatch++; g_nbinds += g_npi + g_npo + g_npb;
                 for (uint32_t i = 0; i < g_npi; i++) g_pi[i].s->last = n;
                 for (uint32_t i = 0; i < g_npo; i++) g_po[i].s->last = n;
                 for (uint32_t i = 0; i < g_nrel; i++) slot_give(g_rel[i], n);   // reused only by a later batch, which runs after this one
-                g_npi = g_npo = g_nrel = 0;
+                g_npi = g_npo = g_npb = g_nrel = 0;
                 blocks_trim();
             }
         } else VRED_ONCE("sparse bind batch not built (no memory): the binds wait for the next submission");
-        free(ii); free(oi); free(ib); free(ob);
+        free(ii); free(oi); free(ib); free(ob); free(bfi);
     }
     if (g_sval) { ws[*nw] = g_stl; wv[*nw] = g_sval; wst[*nw] = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT; (*nw)++; }
     pthread_mutex_unlock(&g_ks);
 }
 
+// ---------- Buffers over the sparse pools ----------
+// A pool larger than a VkBuffer may be is covered by windows of 4 GiB starting every 2 GiB, so a binding of up to 2 GiB is always whole in one
+uint64_t nvn_sparse_gen(void); uint64_t vka_mem_gen(void); void mtl_pool_need(const void *addr, uint64_t len, const char *why);
+int nvn_sparse_pools(uint64_t *base, uint64_t *size, int max); int nvn_sparse_leaf(uint64_t a, uint64_t phys[32]);
+enum { NSB = 32, NSP = 16 };
+#define LEAF (2ull << 20)
+typedef struct { VkDeviceMemory mem; VkDeviceSize off; uint64_t id; } spage;
+typedef struct { uint64_t base, size, sg, vp; VkBuffer buf; spage **leaf; int bad; } sbuf;   // sg, vp: the placement and mapping generations its binds are of
+static sbuf g_sb[NSB]; static int g_nsb; static pthread_mutex_t g_sbmu = PTHREAD_MUTEX_INITIALIZER;
+static uint64_t g_sb_pages, g_sb_syncs;
+
+static int sb_push(VkBuffer buf, uint64_t at, const spage *to) {   // caller holds g_ks
+    pbuf *l = g_npb ? &g_pb[g_npb - 1] : NULL;
+    if (l && l->buf == buf && l->b.resourceOffset + l->b.size == at && l->b.memory == to->mem && (!to->mem || l->b.memoryOffset + l->b.size == to->off)) { l->b.size += TILE; return 1; }
+    if (!grow((void **)&g_pb, &g_cpb, g_npb, sizeof *g_pb)) return 0;
+    g_pb[g_npb++] = (pbuf){buf, {.resourceOffset = at, .size = TILE, .memory = to->mem, .memoryOffset = to->off}};
+    return 1;
+}
+// The binds brought up to the page table and the placed segments (caller holds g_sbmu). gone: the pool ended, nothing stays bound
+static void sb_sync(sbuf *s, int gone) {
+    uint64_t sg = vka_mem_gen(), vp = nvn_sparse_gen();
+    if (!gone && s->sg == sg && s->vp == vp) return;
+    int remap = s->vp != vp, odd = 0, cut = 0; uint64_t un = 0; g_sb_syncs++;
+    for (uint64_t l = 0; l < (s->size + LEAF - 1) / LEAF; l++) {
+        uint64_t ph[32]; int r = gone ? -1 : nvn_sparse_leaf(s->base + l * LEAF, ph);
+        if (r < 0) { if (!s->leaf[l]) continue; memset(ph, 0, sizeof ph); } else odd += r;
+        if (!s->leaf[l] && !(s->leaf[l] = calloc(32, sizeof(spage)))) continue;
+        for (int p = 0; p < 32 && l * LEAF + (uint64_t)p * TILE < s->size; p++) {
+            spage want = {0};
+            if (ph[p]) {
+                uint64_t left = vka_addr_mem(ph[p], &want.mem, &want.off, &want.id);
+                if (!left && remap) { mtl_pool_need((const void *)(uintptr_t)ph[p], TILE, "a page mapped into an NVN virtual pool"); left = vka_addr_mem(ph[p], &want.mem, &want.off, &want.id); }
+                if (!left) { un++; want = (spage){0}; } else if (left < TILE) { cut++; want = (spage){0}; }
+            }
+            spage *h = &s->leaf[l][p]; if (h->mem == want.mem && h->off == want.off && h->id == want.id) continue;
+            pthread_mutex_lock(&g_ks); int ok = sb_push(s->buf, l * LEAF + (uint64_t)p * TILE, &want); pthread_mutex_unlock(&g_ks);
+            if (ok) { g_sb_pages += (want.mem != 0) - (h->mem != 0); *h = want; }
+        }
+    }
+    s->vp = vp; s->sg = vka_mem_gen();   // (the placements made here are in the binds above)
+    if (odd || cut) VRED_ONCE("sparse pool %#llx: %d pages of 64 KiB mapped in pieces and %d across two segments are not in its buffer (read 0)", (unsigned long long)s->base, odd, cut);
+    if (un) VRED_ONCE("sparse pool %#llx: %llu mapped pages have no placed memory: they read 0 in its buffer", (unsigned long long)s->base, (unsigned long long)un);
+}
+uint64_t vks_buf_run(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off) {
+    static int on = -1; if (on < 0) { const char *e = getenv("DM_VK_SPARSE_BUF"); on = V.sparse_buf && !(e && atoi(e) == 0); }
+    if (!on || vka_hung()) return 0;
+    static uint64_t pb[NSP], ps[NSP], pgen; static int np;   // the pools, as of pgen
+    pthread_mutex_lock(&g_sbmu);
+    uint64_t vp = nvn_sparse_gen(), r = 0;
+    if (vp != pgen) {
+        np = nvn_sparse_pools(pb, ps, NSP); pgen = vp;
+        for (int i = 0; i < g_nsb; i++) { int live = 0; for (int k = 0; k < np && !live; k++) live = g_sb[i].base >= pb[k] && g_sb[i].base < pb[k] + ps[k]; if (!live) sb_sync(&g_sb[i], 1); }
+    }
+    int k = 0; while (k < np && !(addr >= pb[k] && addr < pb[k] + ps[k])) k++;
+    if (k < np) {
+        uint64_t base = pb[k] + ((addr - pb[k]) >> 31 << 31), size = pb[k] + ps[k] - base; if (size > (4ull << 30) - LEAF) size = (4ull << 30) - LEAF;
+        sbuf *s = NULL; for (int i = 0; i < g_nsb && !s; i++) if (g_sb[i].base == base && g_sb[i].size == size) s = &g_sb[i];
+        if (!s && g_nsb < NSB) {
+            s = &g_sb[g_nsb++]; *s = (sbuf){.base = base, .size = size};
+            pthread_mutex_lock(&g_ks); int t = stl_make(); pthread_mutex_unlock(&g_ks);
+            s->leaf = calloc((size_t)((size + LEAF - 1) / LEAF), sizeof *s->leaf); s->buf = t && s->leaf ? vka_seg_sparse_buffer((size + TILE - 1) & ~(uint64_t)(TILE - 1)) : VK_NULL_HANDLE;
+            VkMemoryRequirements mr = {0}; if (s->buf) vk.vkGetBufferMemoryRequirements(V.dev, s->buf, &mr);
+            s->bad = !s->buf || mr.alignment > TILE || V.guest_type == UINT32_MAX || !(mr.memoryTypeBits >> V.guest_type & 1);
+            if (s->bad) VRED("sparse pool %#llx+%#llx: no buffer over it (made %d, alignment %llu): bindings end at the first page that does not follow", (unsigned long long)base, (unsigned long long)size, s->buf != 0, (unsigned long long)mr.alignment);
+            else VLOG("sparse pool %#llx+%#llx: a buffer over it, its pages bound to the memory behind them (DM_VK_SPARSE_BUF)", (unsigned long long)base, (unsigned long long)size);
+        }
+        if (s && !s->bad) {
+            sb_sync(s, 0);
+            uint64_t o = addr - s->base; const spage *g = s->leaf[o / LEAF];
+            if (g && g[o % LEAF / TILE].mem) { *buf = s->buf; *off = o; r = s->size - o; if (r > len) r = len; }   // (the first byte is mapped; a hole further on reads 0)
+        }
+    }
+    pthread_mutex_unlock(&g_sbmu); return r;
+}
+
 void vks_stats(char *o, size_t n) {
     pthread_mutex_lock(&g_ks);
     uint64_t used = 0; uint32_t nb = 0; for (uint32_t i = 0; i < g_ntb; i++) if (g_tb[i]) { nb++; used += g_tb[i]->used; }
-    snprintf(o, n, "sparse images: %llu, %.0f MiB of address space; tiles %.1f MiB bound in %u blocks (%.0f MiB); %llu bind batches, %llu binds",
-             (unsigned long long)g_nimg, g_va / 1048576.0, used * (double)TILE / 1048576.0, nb, g_bytes / 1048576.0, (unsigned long long)g_nbatch, (unsigned long long)g_nbinds);
+    snprintf(o, n, "sparse images: %llu, %.0f MiB of address space; tiles %.1f MiB bound in %u blocks (%.0f MiB); %llu bind batches, %llu binds; buffers over sparse pools: %d, %.0f MiB bound, %llu syncs",
+             (unsigned long long)g_nimg, g_va / 1048576.0, used * (double)TILE / 1048576.0, nb, g_bytes / 1048576.0, (unsigned long long)g_nbatch, (unsigned long long)g_nbinds, g_nsb, g_sb_pages * (double)TILE / 1048576.0, (unsigned long long)g_sb_syncs);
     pthread_mutex_unlock(&g_ks);
 }
 uint64_t vks_bytes_nolock(void) { return g_bytes; }

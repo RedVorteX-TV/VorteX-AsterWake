@@ -1986,6 +1986,13 @@ Finding, keying and translating shaders (`dm/gfx/tools/shader_split.py`, `dmsh_b
 - **Fix:** a chain change (vendored `GlobalToStorage.cs`): c1 is never the base beside c24 in Ampere code.
 - **Found on:** [PRAGMATA](../../dm/games/0400C76024710000/README.md), compute shader `251426e9d44fd558`.
 
+### A work ring whose idle lanes spin
+
+- **Symptom:** (Android and Linux, Turnip on an Adreno 830) the GPU hangs at a random moment of a 3D scene, from seconds to minutes in; `DM_VK_CRUMBS=2` names a compute shader that starts and never ends. The same frame drawn again passes.
+- **Cause:** the shader shares its work through a ring of 512 slots in a buffer. A lane takes one with an atomic minimum with 0 and leaves the loop only when the ring's two counters are both 0, so every idle lane spins on atomics until the last piece of work is done. The spinning waves can keep the wave that holds that work from running: with the loop cut short the counters are always 0 at the end, and with Turnip's `TU_DEBUG=computeroundrobin` the unchanged shader stalls for seconds and goes on.
+- **Fix:** profile key `vk_ring_idle 1024` (`DM_VK_RING_IDLE`): `vka_spv_ring_idle` (`vka_spvpatch.c`) lets a lane leave the loop after that many takes in a row that found nothing, twice round the ring. A lane that holds or adds work stays until it finds none itself, so nothing is left behind. The modules are rewritten as they are loaded; no library changes.
+- **Found on:** [PRAGMATA](../../dm/games/0400C76024710000/README.md), the 21 cluster culling shaders such as `a39d5e8748386dea` and `251426e9d44fd558`.
+
 ### Mesh programs that read their planes back, write records or write index words
 
 - **Symptom:** the models of a scene are missing, effects and lights are drawn. `not in the shader library` names mesh shaders; the build says `stage memory mode 0xf800`, or `0xb800 in a mesh program`.

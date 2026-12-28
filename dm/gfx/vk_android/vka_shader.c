@@ -618,6 +618,16 @@ static void fs_nan_zero(uint64_t key, uint32_t **w, size_t *nb) {
     static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VLOG("pixel shader %016llx: NaN / infinite colour outputs written as 0 at %d stores (profile fs_nan_zero / DM_VK_FS_NAN_ZERO)", (unsigned long long)key, sites);
     free(*w); *w = o; *nb = on * 4;
 }
+// Profile vk_ring_idle (DM_VK_RING_IDLE; restart): the empty takes in a row after which a lane leaves a compute shader's work ring (vka_spv_ring_idle); 0 = as the game has it
+static void ring_idle(uint64_t key, uint32_t **w, size_t *nb) {
+    static int lim = -1; if (lim < 0) { int v = (int)VKA_ENV("DM_VK_RING_IDLE", DM_GAME_VK_RING_IDLE); lim = v > 0 ? v : 0; }
+    if (!lim) return;
+    size_t on = 0; char e[160] = ""; uint32_t *o = vka_spv_ring_idle(*w, *nb / 4, (uint32_t)lim, &on, e, sizeof e);
+    static _Atomic int n, bad;
+    if (!o) { if (e[0] && atomic_fetch_add(&bad, 1) < 8) VRED("compute shader %016llx: its work ring's idle lanes still spin (%s) (DM_VK_RING_IDLE)", (unsigned long long)key, e); return; }
+    if (atomic_fetch_add(&n, 1) < 4) VLOG("compute shader %016llx: a lane leaves its work ring after %d empty takes (DM_VK_RING_IDLE)", (unsigned long long)key, lim);
+    free(*w); *w = o; *nb = on * 4;
+}
 // A library module's words. With the mesh draws drawn through compute (V.memu, vka_memu.c), a pixel shader of per-primitive inputs is only ever drawn behind the generated
 // vertex shader: every module of it is made from its words with those inputs flat (vka_memu_fs_flat), so the variants and retypes made from them are too. A pixel shader the
 // profile names in fs_nan_zero has its colour outputs made finite here for the same reason (fs_nan_zero)
@@ -634,6 +644,7 @@ static uint32_t *lib_words(const vka_shlib *L, const dmsh_vk_entry *e, const dms
         }
     }
     if (w && e && e->stage == DMSH_VK_STAGE_FS && fs_nan_zero_key(e->key)) fs_nan_zero(e->key, &w, nb);
+    if (w && e && e->stage == DMSH_VK_STAGE_CS) ring_idle(e->key, &w, nb);
     if (w && V.memu && e && e->stage == DMSH_VK_STAGE_FS && (e->flags & DMSH_VK_F_MESH_PRIM)) {
         size_t on = 0; char e2[160]; uint32_t *o = vka_memu_fs_flat(w, *nb / 4, &on, e2, sizeof e2);
         if (o) { free(w); w = o; *nb = on * 4; }

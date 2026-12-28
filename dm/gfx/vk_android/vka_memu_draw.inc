@@ -236,6 +236,7 @@ static void memu_dispatch(const vka_dstate *d, int st, vka_shader *cs, const vka
     uint32_t pc[4] = {(uint32_t)idx, 0, 0, 0};
     vk.vkCmdPushConstants(g_cb, lay->layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, VKA_MEMU_PUSH_BYTES, pc);
     vk.vkCmdBindPipeline(g_cb, VK_PIPELINE_BIND_POINT_COMPUTE, p);
+    vka_crumb(g_cb, CR_DISPATCH, st == 6 ? MB.e[idx].ts->key : MB.e[idx].ms->key);   // DM_VK_CRUMBS=2
     vk.vkCmdDispatchIndirect(g_cb, MB.rec.buf, MB.rec.off + ((VkDeviceSize)idx * VKA_MEMU_REC_WORDS + argw) * 4);
     if (vka_gp_active) {   // DM_VK_GPUPROF: the step names its task / mesh shaders, each with the workgroups the GPU decided (the record's count word, there since the
         // setup or distribution pass, copied into the arena's control buffer for the report); DM_VK_GPUPROF_MESH=1: each dispatch is a step of its own
@@ -257,6 +258,7 @@ static void memu_helper(int dist) {
     g_pd[1].n = 0;   // (another layout's push: the replay's last compute push is forgotten)
     uint32_t pc[4] = {0, (uint32_t)MB.o.n, MB.cap, 0};
     vk.vkCmdPushConstants(g_cb, pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, 16, pc);
+    vka_crumb(g_cb, CR_DISPATCH, dist ? 2 : 1);   // (the helpers' "keys": 1 setup, 2 distribution)
     vk.vkCmdDispatch(g_cb, dist ? (uint32_t)MB.o.n : ((uint32_t)MB.o.n + 63) / 64, 1, 1);
     crash_dispatch(dist ? "mesh distribution" : "mesh setup", 0);
 }

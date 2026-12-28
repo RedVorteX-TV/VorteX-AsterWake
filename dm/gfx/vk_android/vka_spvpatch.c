@@ -2133,3 +2133,80 @@ fail:
     return NULL;
 #undef FAIL
 }
+
+// vka_spv_ring_idle: a compute shader that shares work through a ring in a buffer ends its wait. Its lanes take a slot with OpAtomicUMin(slot, 0) in a loop they leave when
+// two counters of the buffer are both 0: until then every idle lane spins, and on Adreno the spinning waves can keep the wave that holds the work from running, for seconds or
+// for good (docs/reference/shaders.md "A work ring whose idle lanes spin"). Here a lane also leaves that loop after `limit` takes in a row that found nothing. A lane that holds
+// work, or has just added some, goes on until it finds none itself, so nothing is left behind as long as limit is more than the ring's slots (512 in the RE Engine's).
+// Only a module with one such take, in a loop whose merge block has no OpPhi. A malloc'd copy (*out_nw words); NULL with err empty when the module has no such loop, NULL with
+// the reason in err when it has one of another form
+enum { RI_IAdd = 128, RI_IEqual = 170, RI_LogicalAnd = 167, RI_Select = 169, RI_ULessThan = 176, RI_AtomicUMin = 237, RI_Phi = 245, RI_LoopMerge = 246, RI_Label = 248,
+       RI_Branch = 249, RI_BranchConditional = 250, RI_ConstantNull = 46, RI_Constant = 43, RI_EntryPoint = 15, RI_Private = 6 };
+uint32_t *vka_spv_ring_idle(const uint32_t *w, size_t nw, uint32_t limit, size_t *out_nw, char *err, size_t errn) {
+#define FAIL(...) do { snprintf(err, errn, __VA_ARGS__); goto fail; } while (0)
+    size_t *lab = NULL; uint8_t *zero = NULL; vec_t o = {0};   // lab[id]: the word its OpLabel is at
+    if (err && errn) err[0] = 0;
+    if (nw < 5 || w[0] != 0x07230203) { snprintf(err, errn, "not SPIR-V"); return NULL; }
+    uint32_t bound = w[3], t_bool = 0; size_t take = 0, first_fn = nw; int takes = 0, entries = 0, compute = 0;
+    if (!(lab = calloc(bound, sizeof *lab)) || !(zero = calloc(bound, 1))) FAIL("out of memory");
+    for (size_t i = 5; i < nw;) {
+        uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
+        if (!len || i + len > nw) FAIL("bad instruction at word %zu", i);
+        if (op == RI_EntryPoint && len >= 4) { entries++; compute = w[i + 1] == 5; }
+        else if (op == OpTypeBool && len >= 2) t_bool = w[i + 1];
+        else if (((op == RI_Constant && len == 4 && !w[i + 3]) || (op == RI_ConstantNull && len == 3)) && w[i + 2] < bound) zero[w[i + 2]] = 1;
+        else if (op == OpFunction && first_fn == nw) first_fn = i;
+        else if (op == RI_Label && len == 2 && w[i + 1] < bound) lab[w[i + 1]] = i;
+        else if (op == RI_AtomicUMin && len == 7 && w[i + 6] < bound && zero[w[i + 6]]) { take = i; takes++; }
+        i += len;
+    }
+    if (takes != 1 || entries != 1 || !compute || !t_bool) goto fail;   // (err empty: nothing to do)
+    // The innermost loop around the take: its header h and merge block m
+    uint32_t h = 0, m = 0; size_t hw = 0, cur = 0;
+    for (size_t i = first_fn; i < nw; i += w[i] >> 16) {
+        uint32_t op = w[i] & 0xffff;
+        if (op == RI_Label) cur = i;
+        else if (op == RI_LoopMerge && w[i + 1] < bound && cur < take && lab[w[i + 1]] > take && cur >= hw) { hw = cur; h = w[cur + 1]; m = w[i + 1]; }
+    }
+    if (!h) goto fail;
+    if ((w[lab[m] + 2] & 0xffff) == RI_Phi) FAIL("the loop's merge block has an OpPhi");
+    int back = 0;
+    for (size_t i = take; i < nw; i += w[i] >> 16) {
+        uint32_t op = w[i] & 0xffff;
+        if (op == RI_Branch && w[i + 1] == h) back++;
+        else if (op == RI_BranchConditional && (w[i + 2] == h || w[i + 3] == h)) { if (w[i + 2] != h || w[i + 3] != m) FAIL("a back edge of another form"); back++; }
+    }
+    if (back != 1) FAIL("%d back edges", back);
+    uint32_t nb = bound, ty = w[take + 1], ptr = nb++, var = nb++, c0 = nb++, c1 = nb++, cl = nb++;
+    if (!put_n(&o, w, 5)) FAIL("out of memory");
+    for (size_t i = 5; i < nw;) {
+        uint32_t op = w[i] & 0xffff, len = w[i] >> 16; const uint32_t *in = w + i;
+        if (i == first_fn) {
+            uint32_t x[] = {4u << 16 | OpTypePointer, ptr, RI_Private, ty, 4u << 16 | RI_Constant, ty, c0, 0, 4u << 16 | RI_Constant, ty, c1, 1,
+                            4u << 16 | RI_Constant, ty, cl, limit, 5u << 16 | OpVariable, ptr, var, RI_Private, c0};
+            if (!put_n(&o, x, sizeof x / 4)) FAIL("out of memory");
+        }
+        if (i > take && ((op == RI_Branch && in[1] == h) || (op == RI_BranchConditional && in[2] == h))) {   // the back edge: another pass while the lane's empty takes are below the limit
+            uint32_t l = nb++, c = nb++, x[] = {4u << 16 | OpLoad, ty, l, var, 5u << 16 | RI_ULessThan, t_bool, c, l, cl};
+            if (!put_n(&o, x, sizeof x / 4)) FAIL("out of memory");
+            if (op == RI_BranchConditional) { uint32_t b = nb++, y[] = {5u << 16 | RI_LogicalAnd, t_bool, b, in[1], c}; if (!put_n(&o, y, 5)) FAIL("out of memory"); c = b; }
+            uint32_t z[] = {4u << 16 | RI_BranchConditional, c, h, m}; if (!put_n(&o, z, 4)) FAIL("out of memory");
+            i += len; continue;
+        }
+        if (!put_n(&o, in, len)) FAIL("out of memory");
+        if (op == RI_EntryPoint && w[1] >= 0x10400) { if (!put_n(&o, &var, 1)) FAIL("out of memory"); o.w[o.n - len - 1] = (len + 1) << 16 | op; }   // (1.4 on: the interface lists every global)
+        if (i == take) {   // found nothing: one more; found work: from 0 again
+            uint32_t l = nb++, a = nb++, z = nb++, s = nb++, x[] = {4u << 16 | OpLoad, ty, l, var, 5u << 16 | RI_IAdd, ty, a, l, c1, 5u << 16 | RI_IEqual, t_bool, z, in[2], c0,
+                            6u << 16 | RI_Select, ty, s, z, a, c0, 3u << 16 | OpStore, var, s};
+            if (!put_n(&o, x, sizeof x / 4)) FAIL("out of memory");
+        }
+        i += len;
+    }
+    o.w[3] = nb;
+    free(lab); free(zero);
+    *out_nw = o.n; return o.w;
+fail:
+    free(lab); free(zero); free(o.w);
+    return NULL;
+#undef FAIL
+}

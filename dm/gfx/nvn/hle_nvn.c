@@ -3556,6 +3556,27 @@ int nvn_sparse_spans(uint64_t *lo, uint64_t *hi, uint64_t *phys, int max) {
     }
     pthread_mutex_unlock(&g_vp_mu); return n;
 }
+// The live sparse pools read through their page table (at most max): each one's reserved address and size
+int nvn_sparse_pools(uint64_t *base, uint64_t *size, int max) {
+    pthread_mutex_lock(&g_vp_mu); int n = 0;
+    for (int i = 0; i < g_nvp && n < max; i++) if (((const pool_t *)g_vp[i]->pool)->vmode == 2) { base[n] = (uint64_t)(uintptr_t)g_vp[i]->base; size[n++] = g_vp[i]->size; }
+    pthread_mutex_unlock(&g_vp_mu); return n;
+}
+// The physical address behind each of the 32 pages of 64 KiB of the 2 MiB at a (2 MiB steps from a sparse pool's base), 0 where not mapped. → the pages mapped only in part
+// or from pieces of memory that do not follow each other (0 in phys too; NVN maps 64 KiB at a time, so none is expected), -1 when no page of the 2 MiB was ever mapped
+int nvn_sparse_leaf(uint64_t a, uint64_t phys[32]) {
+    pthread_mutex_lock(&g_vp_mu); struct vpool *v = vpool_at(NULL, a); int odd = -1;
+    uint64_t l = v ? (a - (uint64_t)(uintptr_t)v->base) >> 21 : 0;
+    if (v && ((const pool_t *)v->pool)->vmode == 2 && l < (v->size + (2u << 20) - 1) >> 21 && v->pt[l]) {
+        odd = 0;
+        for (int p = 0; p < 32; p++) {
+            const vpte *e = v->pt[l] + p * 16; int same = 1, any = 0;
+            for (int j = 0; j < 16; j++) { any |= e[j].phys != NULL; same &= e[0].phys && e[j].phys == e[0].phys + j * 0x1000; }
+            phys[p] = same ? (uint64_t)(uintptr_t)e[0].phys : 0; odd += any && !same;
+        }
+    }
+    pthread_mutex_unlock(&g_vp_mu); return odd;
+}
 uint64_t nvn_sparse_copy(const void *pool, void *dst, uint64_t a, uint64_t n) {
     pthread_mutex_lock(&g_vp_mu); struct vpool *v = vpool_at(pool, a); uint64_t miss = 0;
     if (!v) { pthread_mutex_unlock(&g_vp_mu); memset(dst, 0, n); return n; }

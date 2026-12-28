@@ -1219,7 +1219,8 @@ static int ubo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
 }
 // DM_VK_SB_PEEK=<hex key>[,…] (diagnostic): the storage buffers those shaders may write, as the CPU sees them when the draw or dispatch is recorded and again once its
 // submission has completed (vka_draw_peek_commit), to follow sums a shader leaves for the CPU (agl's scene analysis). The first DM_VK_SB_PEEK_LINES (default 200) lines from frame DM_VK_SB_PEEK_FROM (default 0) are logged
-typedef struct sb_peek { struct sb_peek *next; uint64_t key, addr, size, frame, fence; int st, binding, flags, n; uint32_t w[64]; } sb_peek;
+enum { SB_PEEK_WORDS = 640 };   // (past the 512-word work ring of PRAGMATA's cluster culling, to its counters)
+typedef struct sb_peek { struct sb_peek *next; uint64_t key, addr, size, frame, fence; int st, binding, flags, n; uint32_t w[SB_PEEK_WORDS]; } sb_peek;
 static sb_peek *g_peek;   // this submission's, handed to the completion at its commit
 static _Atomic int g_peek_lines;
 static int peek_room(void) {   // counts a line only while below the limit, so a larger DM_VK_SB_PEEK_LINES set later gives room again
@@ -1390,7 +1391,7 @@ static void sb_peek_note(uint64_t key, int st, const vka_res *r) {
     if (vka_frame() < (uint64_t)VKA_ENV("DM_VK_SB_PEEK_FROM", 0)) return;   // not yet: the lines are kept for the frames asked for
     sb_peek *p = calloc(1, sizeof *p); if (!p) return;
     p->key = key; p->addr = r->addr; p->size = r->size; p->frame = vka_frame(); p->st = st; p->binding = (int)r->binding; p->flags = (int)r->flags;
-    p->n = r->size && r->size < 256 ? (int)(r->size / 4) : 64;
+    p->n = r->size && r->size < SB_PEEK_WORDS * 4 ? (int)(r->size / 4) : SB_PEEK_WORDS;
     if (!cpu_read(p->addr, p->w, (size_t)p->n * 4)) { free(p); return; }
     if (peek_room()) { peek_line(p, "recorded", 0); gmem_reach(key, p); }
     p->next = g_peek; g_peek = p;
@@ -2671,7 +2672,7 @@ static int bisect_drop(vka_shader *const *sh) {
 // 50 M vertices or 1 M instances are logged and their instance count set to 0, to show which draws time the GPU out and what they read (slow: a wait for each such part)
 // The dispatches' writable storage buffers and buffer textures are kept in a ring (ind_note_dispatch), so a line can name the last ones whose bindings cover the arguments
 enum { INDQ = 4096, INDW = 8192 };
-static struct { uint64_t a, vs, ps; uint8_t indexed; } g_indq[INDQ]; static int g_nindq;   // (the replay thread)
+static struct { uint64_t a, vs, ps; uint8_t indexed; uint64_t mdi; uint32_t n; } g_indq[INDQ]; static int g_nindq;   // (the replay thread)
 // With each entry the dispatch's buffer textures (read or written: their IDs), so the line can show what the writer read (ind_inputs)
 static struct { uint64_t key, lo, hi, frame; int tid[8]; } g_indw[INDW]; static unsigned g_nindw;
 int vka_ind_split(void) { return VKA_ENV("DM_VK_IND_PEEK", 0) == 4; }
@@ -2728,27 +2729,33 @@ void vka_ind_check(void) {
     vka_enc_sync(); vka_queue_idle();   // the parts before this one, done: compute does not run inside a pass, so the arguments are what the GPU will read
     static _Atomic int lines; uint64_t vka_frame(void);
     for (int i = 0; i < g_nindq; i++) {
-        volatile uint32_t *w = (volatile uint32_t *)(uintptr_t)g_indq[i].a; uint32_t cnt = w[0], inst = w[1];
-        if (!((uint64_t)cnt * inst > 50000000ull || inst > 1000000u)) continue;
+        uint32_t v[9] = {0}, *w = v + 5, n = 1; uint64_t a = g_indq[i].a; if (!cpu_read(a, w, 16)) continue;   // (through the sparse pages: such a record is not at its address)
+        if (!cpu_read(a - 20, v, 20)) memset(v, 0, 20);
+        uint32_t cnt = w[0], inst = w[1]; if (g_indq[i].mdi) cpu_read(g_indq[i].mdi, &n, 4);
+        int big = (uint64_t)cnt * inst > 50000000ull || inst > 1000000u; static _Atomic int plain;
+        if (!big && atomic_fetch_add(&plain, 1) < VKA_ENV("DM_VK_IND_PEEK_LINES", 200))
+            VLOG("ind check: frame %llu %s indirect at %#llx: count %u instances %u first %u %u, records %u of at most %u; vs %016llx ps %016llx", (unsigned long long)vka_frame(), g_indq[i].indexed ? "indexed" : "plain",
+                 (unsigned long long)a, cnt, inst, w[2], w[3], n, g_indq[i].n, (unsigned long long)g_indq[i].vs, (unsigned long long)g_indq[i].ps);
+        if (!big) continue;
         if (atomic_fetch_add(&lines, 1) < 200) {
-            char wr[400]; ind_writers(g_indq[i].a, wr, sizeof wr);
+            char wr[400]; ind_writers(a, wr, sizeof wr);
             VRED("ind check: frame %llu %s indirect at %#llx: count %u instances %u first %u %u, as the GPU will read it; vs %016llx ps %016llx: instance count set to 0; "
                  "words before it %08x %08x %08x %08x %08x; dispatches that may have written it, last first: %s",
-                 (unsigned long long)vka_frame(), g_indq[i].indexed ? "indexed" : "plain", (unsigned long long)g_indq[i].a, cnt, inst, w[2], w[3],
-                 (unsigned long long)g_indq[i].vs, (unsigned long long)g_indq[i].ps, w[-5], w[-4], w[-3], w[-2], w[-1], wr);
-            if (atomic_load(&lines) <= 6) ind_inputs(g_indq[i].a);
+                 (unsigned long long)vka_frame(), g_indq[i].indexed ? "indexed" : "plain", (unsigned long long)a, cnt, inst, w[2], w[3],
+                 (unsigned long long)g_indq[i].vs, (unsigned long long)g_indq[i].ps, v[0], v[1], v[2], v[3], v[4], wr);
+            if (atomic_load(&lines) <= 6) ind_inputs(a);
         }
-        w[1] = 0;
+        if (vka_addr(a, 16, NULL, NULL, NULL)) ((volatile uint32_t *)(uintptr_t)a)[1] = 0;   // (one in a sparse pool is only logged)
     }
     g_nindq = 0;
 }
 static int ind_peek(vka_shader *const *sh, uint64_t ind, uint64_t mdi, uint32_t mdi_n, uint32_t mdi_st, int indexed) {
     int mode = (int)VKA_ENV("DM_VK_IND_PEEK", 0);
     if (!mode || !ind) return 0;
-    if (mode == 4) { if (g_nindq < INDQ) g_indq[g_nindq++] = (typeof(g_indq[0])){ind, sh[0] ? sh[0]->key : 0, sh[1] ? sh[1]->key : 0, (uint8_t)indexed}; return 0; }
+    if (mode == 4) { if (g_nindq < INDQ) g_indq[g_nindq++] = (typeof(g_indq[0])){ind, sh[0] ? sh[0]->key : 0, sh[1] ? sh[1]->key : 0, (uint8_t)indexed, mdi_n ? mdi : 0, mdi_n}; return 0; }
     static _Atomic int lines, big_lines;
-    const volatile uint32_t *w = (const volatile uint32_t *)(uintptr_t)ind;
-    uint32_t cnt = w[0], inst = w[1], n = mdi_n && mdi ? *(const volatile uint32_t *)(uintptr_t)mdi : 1;
+    uint32_t w[4] = {0}, n = 1; if (!cpu_read(ind, w, sizeof w) || (mdi_n && mdi && !cpu_read(mdi, &n, 4))) return 0;   // (a record in a sparse pool is not at its address)
+    uint32_t cnt = w[0], inst = w[1];
     int big = (uint64_t)cnt * inst > 50000000ull || inst > 1000000u || (mdi_n && n > mdi_n);
     if (big && mode == 3) { void vka_capture_trigger(void); vka_capture_trigger(); }   // =3: an @seconds DM_NVN_CAPTURE takes the next frame (vka_capture.c)
     if (big ? atomic_fetch_add(&big_lines, 1) < 200 : atomic_fetch_add(&lines, 1) < VKA_ENV("DM_VK_IND_PEEK_LINES", 200)) {

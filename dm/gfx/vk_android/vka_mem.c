@@ -52,7 +52,7 @@ static void fb_placed(uintptr_t lo, uintptr_t hi);           // File-backed pool
 static void fb_gone(uintptr_t lo, uintptr_t hi, int back);   // a pool's range finalized (back 1: its pieces go back to anonymous memory) or released (0: dropped)
 static int rk_on(void); static void rk_start(void);          // Resident keeper (below, DM_MEM_KEEP)
 static int64_t rk_avail_mb(void);
-typedef struct { uintptr_t lo, hi; VkDeviceMemory mem; VkBuffer buf; VkDeviceAddress bda; int refs, fd_alias; } seg_t;
+typedef struct { uintptr_t lo, hi; VkDeviceMemory mem; VkBuffer buf; VkDeviceAddress bda; int refs, fd_alias; uint64_t id; } seg_t;   // id: of its placement, never used again (a driver may hand out a freed memory's handle again)
 static seg_t *g_sg; static int g_nsg, g_sgcap;   // sorted by lo, disjoint
 // Bumped (under g_rw for writing) whenever a segment comes or goes: the replay's per-thread lookup cache (vka_addr, vka_addr_run) holds while it stands
 static _Atomic uint64_t g_sg_gen = 1;
@@ -82,6 +82,7 @@ static void sg_insert(const seg_t *s) {   // caller holds g_rw for writing
     atomic_fetch_add(&g_sg_gen, 1);
     if (g_nsg == g_sgcap) { g_sgcap = g_sgcap ? g_sgcap * 2 : 64; g_sg = realloc(g_sg, (size_t)g_sgcap * sizeof *g_sg); }
     int i = sg_find(s->lo) + 1; memmove(&g_sg[i + 1], &g_sg[i], (size_t)(g_nsg - i) * sizeof *g_sg); g_sg[i] = *s; g_nsg++;
+    static uint64_t ids; g_sg[i].id = ++ids;
 }
 
 // ---------- Swaps and the threads that meet them ----------
@@ -517,14 +518,16 @@ static int prot_known(prun *r, int *n, uintptr_t lo, uintptr_t hi) {   // 1 = th
 }
 
 // ---------- Placing and giving back ----------
-static VkBuffer seg_buffer(VkDeviceSize n) {
-    VkBufferCreateInfo bi = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = n,
+static VkBuffer seg_buffer_fl(VkDeviceSize n, VkBufferCreateFlags fl) {
+    VkBufferCreateInfo bi = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .flags = fl, .size = n,
         .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
                  VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
                  VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT | (V.bda ? VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT : 0)};
     VkBuffer b = VK_NULL_HANDLE; VkResult r = vk.vkCreateBuffer(V.dev, &bi, NULL, &b);
     return r ? VK_NULL_HANDLE : b;
 }
+static VkBuffer seg_buffer(VkDeviceSize n) { return seg_buffer_fl(n, 0); }
+VkBuffer vka_seg_sparse_buffer(uint64_t n) { return seg_buffer_fl(n, VK_BUFFER_CREATE_SPARSE_BINDING_BIT | VK_BUFFER_CREATE_SPARSE_RESIDENCY_BIT | VK_BUFFER_CREATE_SPARSE_ALIASED_BIT); }
 static void unmap_placed(VkDeviceMemory m) { VkMemoryUnmapInfoKHR ui = {VK_STRUCTURE_TYPE_MEMORY_UNMAP_INFO_KHR, .flags = V.unmap_reserve ? VK_MEMORY_UNMAP_RESERVE_BIT_EXT : 0, .memory = m}; vk.vkUnmapMemory2KHR(V.dev, &ui); }
 // Diagnostic for the maps outside the guest block (issue #265: on Qualcomm's driver its /dev/kgsl maps there grew to 16,700, about what placed memory holds in bytes,
 // several times its segments in count): whether the driver keeps the CPU map of a memory (the one a placement or a join copies through, made where the driver likes)
@@ -1266,6 +1269,11 @@ uint64_t vka_addr_run_need(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceS
     return n;
 }
 
+// The device memory behind a and the offset in it: → how many bytes of the same allocation follow, 0 when a is in no placed segment (vka_sparse.c's binds)
+uint64_t vka_addr_mem(uint64_t a, VkDeviceMemory *mem, VkDeviceSize *off, uint64_t *id) {
+    seg_t tmp; const seg_t *g = lookup((uintptr_t)a, &tmp); if (!g) return 0;
+    *mem = g->mem; *off = a - g->lo; *id = g->id; return g->hi - a;
+}
 uint64_t nvn_sparse_gen(void);
 uint64_t nvn_sparse_run(uint64_t addr, uint64_t len, uint64_t *physical);
 // Keep the direct lookup independent of the sparse path's stack and register use.
@@ -1287,9 +1295,19 @@ static __attribute__((noinline)) uint64_t sparse_buffer_run(uint64_t addr, uint6
             return len;
         }
     }
+    // A buffer over the whole pool, its pages bound to the memory behind them (vka_sparse.c): the range is whole there however its pages are spread. A short range is first
+    // looked for in the physical memory itself
+    if (len > 0x10000 && (run = vks_buf_run(addr, len, buf, off))) {
+        if (slot && run == len) *slot = (translation){addr, len, sg, vp, *buf, *off};
+        return run;
+    }
     uint64_t physical;
     uint64_t mapped = nvn_sparse_run(addr, len, &physical);
     if (!mapped) return 0;
+    if (mapped < len && (run = vks_buf_run(addr, len, buf, off))) {
+        if (slot && run == len) *slot = (translation){addr, len, sg, vp, *buf, *off};
+        return run;
+    }
     // A single fully placed run needs no placement. Even when every byte
     // is resident, a split range can still need pool_need to queue a join.
     run = vka_addr_run(physical, mapped, buf, off);

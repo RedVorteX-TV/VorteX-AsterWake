@@ -156,9 +156,10 @@ misma versión sin él; los detalles están en [ODIN.md](linux/ODIN.md#measured-
 
 ## Versiones
 
-- **[1.0.14](https://github.com/RedVorteX-TV/vortex-asterwake/releases/tag/Asterwake-armada-1.0.14)** (27-12-2026): Elden Ring a 720p y 24 envíos a la GPU, arreglo de la teselación, «Prepare» con menos
+- **[1.0.14](https://github.com/RedVorteX-TV/vortex-asterwake/releases/tag/Asterwake-armada-1.0.14)** (28-12-2026): Elden Ring a 720p y 24 envíos a la GPU, arreglo de la teselación, «Prepare» con menos
   descarga y página *Game profiles*, copia de las partidas antes de actualizar o preparar, Mario Kart World 1.9.0 (sin jugar) y
-  **PRAGMATA, sin probar**.
+  **PRAGMATA, sin probar**. Arreglado: el cierre de Elden Ring al saltar la cinemática de Melina (de elden-native 0.25) y
+  «Prepare», que se paraba con `No module named pip` tras actualizar ArmadaOS (ahora lleva su propio Python 3.14 y se repara solo).
 - **[1.0.13](https://github.com/RedVorteX-TV/vortex-asterwake/releases/tag/Asterwake-armada-1.0.13)** (18-12-2026): **Elden Ring Tarnished Edition** (experimental): elden-native 0.23,
   opciones de resolución 3D, modo de 40 FPS, FSR 4 de Vela en la NPU, FrameGen de Vela con los vectores del juego y ZeroFG.
   Las versiones 1.0.2 a 1.0.12 fueron compilaciones de prueba y no se publicaron.

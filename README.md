@@ -152,9 +152,10 @@ details in [ODIN.md](linux/ODIN.md#measured-ocarina-of-time-2026-12-10).
 
 ## Releases
 
-- **[1.0.14](https://github.com/RedVorteX-TV/vortex-asterwake/releases/tag/Asterwake-armada-1.0.14)** (2026-12-27): Elden Ring at 720p and 24 GPU submission slots, tessellation fix, smaller Prepare
+- **[1.0.14](https://github.com/RedVorteX-TV/vortex-asterwake/releases/tag/Asterwake-armada-1.0.14)** (2026-12-28): Elden Ring at 720p and 24 GPU submission slots, tessellation fix, smaller Prepare
   download with a *Game profiles* page, saves copied before an update or Prepare, Mario Kart World 1.9.0 (not played) and
-  **PRAGMATA, untested**.
+  **PRAGMATA, untested**. Fixed: Elden Ring closing when Melina's cutscene is skipped (from elden-native 0.25), and Prepare
+  stopping with `No module named pip` after an ArmadaOS update (it now has its own Python 3.14 and repairs itself).
 - **[1.0.13](https://github.com/RedVorteX-TV/vortex-asterwake/releases/tag/Asterwake-armada-1.0.13)** (2026-12-18): **Elden Ring Tarnished Edition** (experimental): elden-native 0.23,
   3D resolution options, 40 FPS mode, Vela's FSR 4 on the NPU, Vela FrameGen with the game's motion vectors and ZeroFG.
   Versions 1.0.2 to 1.0.12 were test builds on the way and were not published.

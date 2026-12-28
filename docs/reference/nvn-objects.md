@@ -161,7 +161,15 @@ A game may tell NVN objects apart by their bytes, without an NVN call. A host re
 
 - **Symptom:** (Linux, Turnip) in a game whose GPU heap is a sparse virtual pool, light from storage buffers is missing (shadowed areas fully black) and the GPU hangs at a fixed point of the story: `DM_VK_CRUMBS=2` names a render pass, and in it the full-screen draw of a pixel shader that walks a tree in a storage buffer.
 - **Cause:** a Vulkan binding is one range of one buffer, and the pages of a sparse pool come from different places of the physical pools. The binding ended at the first page that did not follow, without a word when the buffer's size was not known (storage buffer addresses read from a constant buffer), and the shader read zeros from there on. PRAGMATA's packed shadow map `b56b768f0f3035d5` loops until a node says it is a leaf: with zeros it never does.
-- **Fix:** `vka_sparse.c` `vks_buf_run`: a sparse, aliased `VkBuffer` over the whole pool, each mapped page of 64 KiB bound to the placed memory behind it, brought up to date (with `vkQueueBindSparse`, ordered like the sparse images' tiles) when a mapping or a placement changed. Ranges of up to 64 KiB still bind the physical memory itself when it is contiguous. It needs `sparseResidencyBuffer` and `sparseResidencyAliased`; Qualcomm's driver lacks the second and binds as before. `DM_VK_SPARSE_BUF=0` turns it off.
+- **Fix:** `vka_sparse.c` `vks_buf_run`: a sparse, aliased `VkBuffer` over the whole pool, each mapped page of 64 KiB bound to the placed memory behind it, brought up to date (with `vkQueueBindSparse`, ordered like the sparse images' tiles) when a mapping or a placement changed. It needs `sparseResidencyBuffer` and `sparseResidencyAliased`; Qualcomm's driver lacks the second and binds as before. `DM_VK_SPARSE_BUF=0` turns it off.
+- **Found on:** [PRAGMATA](../../dm/games/0400C76024710000/README.md).
+
+### One page of a sparse pool at two device addresses
+
+- **Symptom:** (Linux, Turnip on an Adreno 830) in most runs, not all, a character's body is missing or drawn as exploded triangles while the rest of the scene is right; a run that starts wrong stays wrong.
+- **Cause:** ranges over 64 KiB went through the buffer over the sparse pool, shorter ones and the shaders' own pointers (raw global memory) through the placed physical memory: the same page at two device addresses. A shader's write through one was not always seen by a later read through the other in the same submission (the likely reason is the GPU's cache, which goes by the device address; `TU_DEBUG=flushall` did not cure it, so this part is not proven). Afterwards the memory held the same bytes through both.
+- **Fix:** `DM_VK_SPARSE_ONE_VA` (default 1): short ranges (`vka_mem.c` `sparse_buffer_run`) and the raw memory table (`vka_draw.c` `gmem_sparse`) take the address in the buffer over the pool too. The walk that binds its pages (`vka_sparse.c` `sb_sync`) is made again when a placement or a mapping came during it, and places a page that has no memory yet.
+- **Check:** PRAGMATA's first room, the same build: the body right in 8 of 8 runs with it, in 1 of 3 without it.
 - **Found on:** [PRAGMATA](../../dm/games/0400C76024710000/README.md).
 
 ### Sparse texture arrays made at their full size

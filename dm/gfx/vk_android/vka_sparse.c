@@ -324,10 +324,18 @@ static int sb_push(VkBuffer buf, uint64_t at, const spage *to) {   // caller hol
     return 1;
 }
 // The binds brought up to the page table and the placed segments (caller holds g_sbmu). gone: the pool ended, nothing stays bound
+// A placement or a mapping another thread makes during the walk (mtl_pool_need below queues joins) may concern a page already passed: the walk is made again until none came,
+// and the generations kept are those read before the last one, so a change it missed is found by the next call
+static void sb_walk(sbuf *s, int gone);
 static void sb_sync(sbuf *s, int gone) {
-    uint64_t sg = vka_mem_gen(), vp = nvn_sparse_gen();
-    if (!gone && s->sg == sg && s->vp == vp) return;
-    int remap = s->vp != vp, odd = 0, cut = 0; uint64_t un = 0; g_sb_syncs++;
+    for (int i = 0; i < 4 && (gone || s->sg != vka_mem_gen() || s->vp != nvn_sparse_gen()); i++) {
+        uint64_t sg = vka_mem_gen(), vp = nvn_sparse_gen();
+        sb_walk(s, gone); s->sg = sg; s->vp = vp;
+        if (gone) return;
+    }
+}
+static void sb_walk(sbuf *s, int gone) {
+    int odd = 0, cut = 0; uint64_t un = 0, una = 0; g_sb_syncs++;
     for (uint64_t l = 0; l < (s->size + LEAF - 1) / LEAF; l++) {
         uint64_t ph[32]; int r = gone ? -1 : nvn_sparse_leaf(s->base + l * LEAF, ph);
         if (r < 0) { if (!s->leaf[l]) continue; memset(ph, 0, sizeof ph); } else odd += r;
@@ -336,18 +344,18 @@ static void sb_sync(sbuf *s, int gone) {
             spage want = {0};
             if (ph[p]) {
                 uint64_t left = vka_addr_mem(ph[p], &want.mem, &want.off, &want.id);
-                if (!left && remap) { mtl_pool_need((const void *)(uintptr_t)ph[p], TILE, "a page mapped into an NVN virtual pool"); left = vka_addr_mem(ph[p], &want.mem, &want.off, &want.id); }
-                if (!left) { un++; want = (spage){0}; } else if (left < TILE) { cut++; want = (spage){0}; }
+                if (!left) { mtl_pool_need((const void *)(uintptr_t)ph[p], TILE, "a page mapped into an NVN virtual pool"); left = vka_addr_mem(ph[p], &want.mem, &want.off, &want.id); }
+                if (!left) { if (!un++) una = ph[p]; want = (spage){0}; } else if (left < TILE) { cut++; want = (spage){0}; }
             }
             spage *h = &s->leaf[l][p]; if (h->mem == want.mem && h->off == want.off && h->id == want.id) continue;
             pthread_mutex_lock(&g_ks); int ok = sb_push(s->buf, l * LEAF + (uint64_t)p * TILE, &want); pthread_mutex_unlock(&g_ks);
             if (ok) { g_sb_pages += (want.mem != 0) - (h->mem != 0); *h = want; }
         }
     }
-    s->vp = vp; s->sg = vka_mem_gen();   // (the placements made here are in the binds above)
     if (odd || cut) VRED_ONCE("sparse pool %#llx: %d pages of 64 KiB mapped in pieces and %d across two segments are not in its buffer (read 0)", (unsigned long long)s->base, odd, cut);
-    if (un) VRED_ONCE("sparse pool %#llx: %llu mapped pages have no placed memory: they read 0 in its buffer", (unsigned long long)s->base, (unsigned long long)un);
+    if (un) VRED_ONCE("sparse pool %#llx: %llu mapped pages have no placed memory: they read 0 in its buffer (the first at %#llx)", (unsigned long long)s->base, (unsigned long long)un, (unsigned long long)una);
 }
+int vks_one_va(void) { static int v = -1; if (v < 0) { v = V.sparse_buf && VKA_ENV("DM_VK_SPARSE_ONE_VA", 1) != 0 && VKA_ENV("DM_VK_SPARSE_BUF", 1) != 0; VLOG("sparse pools: %s", v ? "one device address for each page (DM_VK_SPARSE_ONE_VA)" : "short ranges and pointers through the physical memory"); } return v; }
 uint64_t vks_buf_run(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off) {
     static int on = -1; if (on < 0) { const char *e = getenv("DM_VK_SPARSE_BUF"); on = V.sparse_buf && !(e && atoi(e) == 0); }
     if (!on || vka_hung()) return 0;

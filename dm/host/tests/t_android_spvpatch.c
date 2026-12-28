@@ -340,7 +340,7 @@ int main(void) {
         CHECK(!vka_spv_fout_comps(zw, sizeof zw / 4, m) && m[0] == 0xc, "stores into z and w only: mask %x", m[0]);
     }
     {   // A work ring's idle lanes leave after a number of empty takes (vka_spv_ring_idle, the profile's vk_ring_idle)
-        size_t rn = sizeof CS_RING / 4; uint32_t *r = vka_spv_ring_idle(CS_RING, rn, 1024, 16, &on, err, sizeof err);
+        size_t rn = sizeof CS_RING / 4; uint32_t *r = vka_spv_ring_idle(CS_RING, rn, 1024, 16, 0, &on, err, sizeof err);
         CHECK(r, "the ring's loop rewritten: %s", err);
         if (r) {
             CHECK(count_op(r, on, 237) == 1 && count_op(r, on, 246) == 1 && count_op(r, on, 248) == count_op(CS_RING, rn, 248), "the same take, loop and blocks");
@@ -358,14 +358,23 @@ int main(void) {
             }
             i += l;
         }
-        cas[3]++; r = vka_spv_ring_idle(cas, cn, 1024, 16, &on, err, sizeof err);
+        cas[3]++; r = vka_spv_ring_idle(cas, cn, 1024, 16, 0, &on, err, sizeof err);
         CHECK(r && count_op(r, on, 62) == 3, "a store of the long limit after a lane's own work: %s", err);
         if (r && val) CHECK(validate(r, on, "work ring (a lane that adds work)"), "valid SPIR-V");
         free(r);
+        r = vka_spv_ring_idle(cas, cn, 1024, 16, 1, &on, err, sizeof err);   // DM_VK_RING_ORDER: both accesses of a slot ordered, a barrier after each
+        CHECK(r && count_op(r, on, 225) == 2 + count_op(cas, cn, 225), "a memory barrier after the take and the insertion: %s", err);
+        for (size_t i = 5; r && i < on; i += r[i] >> 16) {
+            uint32_t op = r[i] & 0xffff, a = 0, b = 0; if (op != 237 && op != 230) continue;
+            for (size_t k = 5; k < on; k += r[k] >> 16) if ((r[k] & 0xffff) == 43) { if (r[k + 2] == r[i + 5]) a = r[k + 3]; if (r[k + 2] == r[i + 6]) b = r[k + 3]; }
+            CHECK(a == 0x48 && (op == 237 || b == 0x42), "acquire-release, a failed exchange acquire: opcode %u %#x %#x", op, a, b);
+        }
+        if (r && val) CHECK(validate(r, on, "work ring (ordered)"), "valid SPIR-V");
+        free(r);
         static uint32_t two[sizeof CS_RING / 4]; memcpy(two, CS_RING, sizeof two);   // not a ring: the take's value is not 0
         for (size_t i = 5; i < rn; i += two[i] >> 16) if ((two[i] & 0xffff) == 237) two[i + 6] = two[i + 4];
-        CHECK(!vka_spv_ring_idle(two, rn, 1024, 16, &on, err, sizeof err) && !err[0], "an OpAtomicUMin of another value is left alone: %s", err);
-        CHECK(!vka_spv_ring_idle(SPV_TRI_FRAG, sizeof SPV_TRI_FRAG / 4, 1024, 16, &on, err, sizeof err) && !err[0], "a pixel shader is left alone: %s", err);
+        CHECK(!vka_spv_ring_idle(two, rn, 1024, 16, 0, &on, err, sizeof err) && !err[0], "an OpAtomicUMin of another value is left alone: %s", err);
+        CHECK(!vka_spv_ring_idle(SPV_TRI_FRAG, sizeof SPV_TRI_FRAG / 4, 1024, 16, 0, &on, err, sizeof err) && !err[0], "a pixel shader is left alone: %s", err);
     }
     {   // A pixel shader's NaN / infinite colour outputs written as 0 (vka_spv_fout_finite, the profile's fs_nan_zero): the selftest's whole vec4 store, and component stores
         size_t fn = sizeof SPV_TRI_FRAG / 4; int sites = -1;

@@ -61,9 +61,10 @@ Update **v196608**. Hay que preparar el juego con este perfil. Si haces commits 
   ser el de render. Si el log muestra `display` igual a `render`, hay que pasar el tamaño de la pantalla.
 - HUD deformado en los fotogramas generados: falta el equivalente de `vka_velafg_preui_key` (el dibujo que deja la imagen sin interfaz). Sacarlo con
   `DM_VK_PASSLOG` y probarlo con `DM_VK_VELAFG_HUDLESS=1 DM_VK_VELAFG_HUDLESS_PS=<16 hex>`.
-- La GPU se cuelga (`DEVICE_LOST`): el lab ordena las operaciones atómicas de una cola persistente en el shader `251426e9d44fd558`
-  (`shader_vk_queue_order`; `order_persistent_queue` en `dm/gfx/tools/vk_android_spv.py` y su llamada en `vk_android_build.py`). No está aquí a propósito:
-  cambiar esas herramientas cambia la versión de shaders de **todos** los juegos y obliga a prepararlos otra vez.
+- La GPU se cuelga (`DEVICE_LOST`) o faltan mallas: el lab ordena las operaciones atómicas de la cola del shader `251426e9d44fd558` al construirlo; aquí se hace al
+  cargarlo, en los 21 shaders con esa cola y sin cambiar la versión de shaders (`DM_VK_RING_ORDER`, junto a `vk_ring_idle`).
+- El cuerpo del protagonista falta o sale deformado en unas partidas sí y en otras no: resuelto con `DM_VK_SPARSE_ONE_VA` (una sola dirección de la GPU para cada
+  página de memoria virtual dispersa; `docs/reference/nvn-objects.md`, «One page of a sparse pool at two device addresses»).
 - Destellos o manchas negras o blancas en luces fuertes: falta `nvnCommandBufferSetFloatBlendClamp`, que el lab implementa (`hle_nvn.c`,
   `OP_FLOAT_BLEND_CLAMP`) y este repo no.
 - Cierre por memoria: no bajar `low_ram_app_pool_mb` de 6656 (con 5632 el juego abortaba tras el primer jefe). Sin swap y con 12 GB o menos, AppRun pone

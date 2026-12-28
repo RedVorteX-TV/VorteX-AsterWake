@@ -296,6 +296,7 @@ void vks_free(vks_img *s);                          // img_destroy, before vkDes
 void vks_queue_locked(uint32_t *nw, VkSemaphore *ws, uint64_t *wv, VkPipelineStageFlags *wst);   // before a vkQueueSubmit of the replay or an upload batch, under V.qmu
 uint64_t vks_buf_run(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off);   // an address of a sparse virtual pool in a buffer over the pool: the bytes from there on (0: none)
 uint64_t vka_addr_mem(uint64_t a, VkDeviceMemory *mem, VkDeviceSize *off, uint64_t *id);   // vka_mem.c: the placed device memory behind a (id: its placement's own number): the bytes that follow in the same allocation
+int vks_one_va(void);                                                                // DM_VK_SPARSE_ONE_VA: every access of a sparse virtual pool goes through that buffer
 VkBuffer vka_seg_sparse_buffer(uint64_t n);                                          // vka_mem.c: a sparse buffer of the pools' usages, no memory behind it
 void vks_stats(char *b, size_t n);
 uint64_t vks_bytes_nolock(void);

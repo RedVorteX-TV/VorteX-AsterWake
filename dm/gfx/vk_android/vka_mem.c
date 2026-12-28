@@ -1297,7 +1297,7 @@ static __attribute__((noinline)) uint64_t sparse_buffer_run(uint64_t addr, uint6
     }
     // A buffer over the whole pool, its pages bound to the memory behind them (vka_sparse.c): the range is whole there however its pages are spread. A short range is first
     // looked for in the physical memory itself
-    if (len > 0x10000 && (run = vks_buf_run(addr, len, buf, off))) {
+    if ((vks_one_va() || len > 0x10000) && (run = vks_buf_run(addr, len, buf, off))) {
         if (slot && run == len) *slot = (translation){addr, len, sg, vp, *buf, *off};
         return run;
     }

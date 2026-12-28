@@ -620,12 +620,12 @@ static void fs_nan_zero(uint64_t key, uint32_t **w, size_t *nb) {
 }
 // Profile vk_ring_idle (DM_VK_RING_IDLE; restart): the empty takes in a row after which a lane leaves a compute shader's work ring (vka_spv_ring_idle); 0 = as the game has it
 static void ring_idle(uint64_t key, uint32_t **w, size_t *nb) {
-    static int lim = -1, first; if (lim < 0) { int v = (int)VKA_ENV("DM_VK_RING_IDLE", DM_GAME_VK_RING_IDLE); lim = v > 0 ? v : 0; first = (int)VKA_ENV("DM_VK_RING_FIRST", 16); if (first < 1 || first > lim) first = lim; }
+    static int lim = -1, first, order; if (lim < 0) { order = VKA_ENV("DM_VK_RING_ORDER", 1) != 0; int v = (int)VKA_ENV("DM_VK_RING_IDLE", DM_GAME_VK_RING_IDLE); lim = v > 0 ? v : 0; first = (int)VKA_ENV("DM_VK_RING_FIRST", 16); if (first < 1 || first > lim) first = lim; }
     if (!lim) return;
-    size_t on = 0; char e[160] = ""; uint32_t *o = vka_spv_ring_idle(*w, *nb / 4, (uint32_t)lim, (uint32_t)first, &on, e, sizeof e);
+    size_t on = 0; char e[160] = ""; uint32_t *o = vka_spv_ring_idle(*w, *nb / 4, (uint32_t)lim, (uint32_t)first, order, &on, e, sizeof e);
     static _Atomic int n, bad;
     if (!o) { if (e[0] && atomic_fetch_add(&bad, 1) < 8) VRED("compute shader %016llx: its work ring's idle lanes still spin (%s) (DM_VK_RING_IDLE)", (unsigned long long)key, e); return; }
-    if (atomic_fetch_add(&n, 1) < 4) VLOG("compute shader %016llx: a lane leaves its work ring after %d empty takes, %d before it held any work (DM_VK_RING_IDLE, DM_VK_RING_FIRST)", (unsigned long long)key, lim, first);
+    if (atomic_fetch_add(&n, 1) < 4) VLOG("compute shader %016llx: a lane leaves its work ring after %d empty takes, %d before it held any work (DM_VK_RING_IDLE, DM_VK_RING_FIRST)%s", (unsigned long long)key, lim, first, order ? "; its atomics ordered (DM_VK_RING_ORDER)" : "");
     free(*w); *w = o; *nb = on * 4;
 }
 // A library module's words. With the mesh draws drawn through compute (V.memu, vka_memu.c), a pixel shader of per-primitive inputs is only ever drawn behind the generated

@@ -2139,17 +2139,21 @@ fail:
 // for good (docs/reference/shaders.md "A work ring whose idle lanes spin"). Here a lane also leaves that loop after a number of takes in a row that found nothing: `limit` of them
 // once it has found work or put some in the ring (an OpAtomicCompareExchange), `first` before that. A lane that put work in the ring goes on until it finds none itself, so
 // nothing is left behind as long as limit is more than the ring's slots (512 in the RE Engine's); one that never held any leaves nothing, so `first` can be short.
+// order: the atomics on the ring's buffer, which the translator writes relaxed, are made acquire-release (a failed OpAtomicCompareExchange acquire), a memory barrier follows
+// each access of a slot, and the buffer is Coherent. Relaxed, the GPU may show other lanes the counters of finished work before the slot that work filled: they see an empty
+// ring and leave, and the meshes in that slot are lost (KintsugiVK/pragmata-android-lab orders the same atomics, order_persistent_queue in its vk_android_spv.py).
 // Only a module with one such take, in a loop whose merge block has no OpPhi. A malloc'd copy (*out_nw words); NULL with err empty when the module has no such loop, NULL with
 // the reason in err when it has one of another form
 enum { RI_IAdd = 128, RI_IEqual = 170, RI_LogicalAnd = 167, RI_Select = 169, RI_ULessThan = 176, RI_AtomicUMin = 237, RI_AtomicCAS = 230, RI_Phi = 245, RI_LoopMerge = 246, RI_Label = 248,
-       RI_Branch = 249, RI_BranchConditional = 250, RI_ConstantNull = 46, RI_Constant = 43, RI_EntryPoint = 15, RI_Private = 6 };
-uint32_t *vka_spv_ring_idle(const uint32_t *w, size_t nw, uint32_t limit, uint32_t first, size_t *out_nw, char *err, size_t errn) {
+       RI_Branch = 249, RI_BranchConditional = 250, RI_ConstantNull = 46, RI_Constant = 43, RI_EntryPoint = 15, RI_Private = 6,
+       RI_AccessChain = 65, RI_InBoundsAccessChain = 66, RI_Decorate = 71, RI_CopyObject = 83, RI_MemoryBarrier = 225, RI_AtomicFirst = 227, RI_AtomicStore = 228, RI_AtomicLast = 242, RI_Coherent = 23 };
+uint32_t *vka_spv_ring_idle(const uint32_t *w, size_t nw, uint32_t limit, uint32_t first, int order, size_t *out_nw, char *err, size_t errn) {
 #define FAIL(...) do { snprintf(err, errn, __VA_ARGS__); goto fail; } while (0)
-    size_t *lab = NULL; uint8_t *zero = NULL; vec_t o = {0};   // lab[id]: the word its OpLabel is at
+    size_t *lab = NULL; uint8_t *zero = NULL; uint32_t *root = NULL; vec_t o = {0};   // lab[id]: the word its OpLabel is at
     if (err && errn) err[0] = 0;
     if (nw < 5 || w[0] != 0x07230203) { snprintf(err, errn, "not SPIR-V"); return NULL; }
     uint32_t bound = w[3], t_bool = 0; size_t take = 0, first_fn = nw; int takes = 0, entries = 0, compute = 0;
-    if (!(lab = calloc(bound, sizeof *lab)) || !(zero = calloc(bound, 1))) FAIL("out of memory");
+    if (!(lab = calloc(bound, sizeof *lab)) || !(zero = calloc(bound, 1)) || !(root = calloc(bound, sizeof *root))) FAIL("out of memory");
     for (size_t i = 5; i < nw;) {
         uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
         if (!len || i + len > nw) FAIL("bad instruction at word %zu", i);
@@ -2158,6 +2162,8 @@ uint32_t *vka_spv_ring_idle(const uint32_t *w, size_t nw, uint32_t limit, uint32
         else if (((op == RI_Constant && len == 4 && !w[i + 3]) || (op == RI_ConstantNull && len == 3)) && w[i + 2] < bound) zero[w[i + 2]] = 1;
         else if (op == OpFunction && first_fn == nw) first_fn = i;
         else if (op == RI_Label && len == 2 && w[i + 1] < bound) lab[w[i + 1]] = i;
+        else if ((op == RI_AccessChain || op == RI_InBoundsAccessChain || op == RI_CopyObject) && len >= 4 && w[i + 2] < bound && w[i + 3] < bound)
+            root[w[i + 2]] = root[w[i + 3]] ? root[w[i + 3]] : w[i + 3];   // the variable a pointer leads to
         else if (op == RI_AtomicUMin && len == 7 && w[i + 6] < bound && zero[w[i + 6]]) { take = i; takes++; }
         i += len;
     }
@@ -2178,13 +2184,17 @@ uint32_t *vka_spv_ring_idle(const uint32_t *w, size_t nw, uint32_t limit, uint32
         else if (op == RI_BranchConditional && (w[i + 2] == h || w[i + 3] == h)) { if (w[i + 2] != h || w[i + 3] != m) FAIL("a back edge of another form"); back++; }
     }
     if (back != 1) FAIL("%d back edges", back);
-    uint32_t nb = bound, ty = w[take + 1], ptr = nb++, var = nb++, c0 = nb++, c1 = nb++, cl = nb++, cf = nb++, vl = nb++;
+#define ROOT(id) ((id) < bound && root[id] ? root[id] : (id))
+    uint32_t q = order ? ROOT(w[take + 3]) : 0; int coherent = 0;   // q: the ring's buffer
+    for (size_t i = 5; q && i < first_fn; i += w[i] >> 16) coherent |= (w[i] & 0xffff) == RI_Decorate && w[i + 1] == q && w[i + 2] == RI_Coherent;
+    uint32_t nb = bound, ty = w[take + 1], ptr = nb++, var = nb++, c0 = nb++, c1 = nb++, cl = nb++, cf = nb++, vl = nb++, ar = nb++, aq = nb++;
     if (!put_n(&o, w, 5)) FAIL("out of memory");
     for (size_t i = 5; i < nw;) {
         uint32_t op = w[i] & 0xffff, len = w[i] >> 16; const uint32_t *in = w + i;
         if (i == first_fn) {
             uint32_t x[] = {4u << 16 | OpTypePointer, ptr, RI_Private, ty, 4u << 16 | RI_Constant, ty, c0, 0, 4u << 16 | RI_Constant, ty, c1, 1,
                             4u << 16 | RI_Constant, ty, cl, limit, 4u << 16 | RI_Constant, ty, cf, first,
+                            4u << 16 | RI_Constant, ty, ar, 0x48, 4u << 16 | RI_Constant, ty, aq, 0x42,   // UniformMemory with AcquireRelease, with Acquire
                             5u << 16 | OpVariable, ptr, var, RI_Private, c0, 5u << 16 | OpVariable, ptr, vl, RI_Private, cf};
             if (!put_n(&o, x, sizeof x / 4)) FAIL("out of memory");
         }
@@ -2195,7 +2205,14 @@ uint32_t *vka_spv_ring_idle(const uint32_t *w, size_t nw, uint32_t limit, uint32
             uint32_t z[] = {4u << 16 | RI_BranchConditional, c, h, m}; if (!put_n(&o, z, 4)) FAIL("out of memory");
             i += len; continue;
         }
+        if (q && !coherent && op == RI_Decorate) { uint32_t x[] = {3u << 16 | RI_Decorate, q, RI_Coherent}; if (!put_n(&o, x, 3)) FAIL("out of memory"); coherent = 1; }
+        size_t at = o.n;
         if (!put_n(&o, in, len)) FAIL("out of memory");
+        if (q && op >= RI_AtomicFirst && op <= RI_AtomicLast && len >= 5 && ROOT(in[op == RI_AtomicStore ? 1 : 3]) == q) {
+            if (op == RI_AtomicStore || op == RI_AtomicFirst) FAIL("an atomic load or store on the ring's buffer");
+            o.w[at + 5] = ar; if (op == RI_AtomicCAS) o.w[at + 6] = aq;
+            if (op == RI_AtomicCAS || i == take) { uint32_t x[] = {3u << 16 | RI_MemoryBarrier, in[4], ar}; if (!put_n(&o, x, 3)) FAIL("out of memory"); }
+        }
         if (op == RI_EntryPoint && w[1] >= 0x10400) { uint32_t v2[] = {var, vl}; if (!put_n(&o, v2, 2)) FAIL("out of memory"); o.w[o.n - len - 2] = (len + 2) << 16 | op; }   // (1.4 on: the interface lists every global)
         if (i == take) {   // found nothing: one more; found work: from 0 again
             uint32_t l = nb++, a = nb++, z = nb++, s = nb++, t = nb++, k = nb++, x[] = {4u << 16 | OpLoad, ty, l, var, 5u << 16 | RI_IAdd, ty, a, l, c1, 5u << 16 | RI_IEqual, t_bool, z, in[2], c0,
@@ -2207,10 +2224,11 @@ uint32_t *vka_spv_ring_idle(const uint32_t *w, size_t nw, uint32_t limit, uint32
         i += len;
     }
     o.w[3] = nb;
-    free(lab); free(zero);
+    free(lab); free(zero); free(root);
     *out_nw = o.n; return o.w;
 fail:
-    free(lab); free(zero); free(o.w);
+    free(lab); free(zero); free(root); free(o.w);
     return NULL;
+#undef ROOT
 #undef FAIL
 }

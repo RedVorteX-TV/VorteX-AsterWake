@@ -68,7 +68,7 @@ uint32_t *vka_spv_rawload(const uint32_t *w, size_t nw, int mode, size_t *out_nw
 uint32_t *vka_spv_rawpage(const uint32_t *w, size_t nw, uint32_t head, size_t *out_nw, int *fns, char *err, size_t errn);
 // A compute shader's work ring: a lane leaves the loop of its OpAtomicUMin(slot, 0) after `limit` takes in a row that found nothing, instead of spinning until the ring's
 // counters are 0 (the profile's vk_ring_idle; vka_spvpatch.c). A malloc'd copy; NULL with err empty when the module has no such loop, with the reason when it is not rewritten
-uint32_t *vka_spv_ring_idle(const uint32_t *w, size_t nw, uint32_t limit, uint32_t first, size_t *out_nw, char *err, size_t errn);
+uint32_t *vka_spv_ring_idle(const uint32_t *w, size_t nw, uint32_t limit, uint32_t first, int order, size_t *out_nw, char *err, size_t errn);
 // A module that declares Int64 only to make physical storage buffer pointers from two 32-bit words (OpCompositeConstruct uvec2, OpBitcast to a 64-bit integer,
 // OpConvertUToPtr) made without 64-bit integers: each pointer an OpBitcast of its uvec2, Int64 and the 64-bit types gone (vka_spvpatch.c vka_spv_i64_ptr), for a device
 // without shaderInt64. A malloc'd copy (*out_nw words, *sites the pointers made); NULL with err empty when the module declares no Int64, NULL with the reason in err

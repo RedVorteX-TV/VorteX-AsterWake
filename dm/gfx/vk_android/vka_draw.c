@@ -1538,6 +1538,11 @@ static int gmem_sparse(uint64_t *lo, uint64_t *hi, uint64_t *bda, int k, int max
         if (x < k && lo[x] <= a) { if (m < max) e[m++] = (gm_ent){sl[i] + (a - sp[i]), sl[i] + (to - sp[i]), bda[x] + (a - lo[x])}; else full = 1; } else miss += to - a;
         a = to;
     }
+    // The same device address as the storage buffers over these pages (vka_sparse.c): the GPU's cache may hold a page's data by its device address, so what a shader writes
+    // through one address is not seen in time through another
+    if (vks_one_va()) for (int i = k; i < m; i++) { VkBuffer b; VkDeviceSize o; if (!vks_buf_run(e[i].lo, e[i].hi - e[i].lo, &b, &o)) continue;
+        static VkBuffer lb; static uint64_t la; if (b != lb) { VkBufferDeviceAddressInfo ai = {VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, .buffer = b}; la = vk.vkGetBufferDeviceAddress(V.dev, &ai); lb = b; }
+        if (la) e[i].bda = la + o; }
     if (full || n == DMSH_GMEM_MAP_ENTRIES) VRED_ONCE("raw global memory: more than %d pools and sparse mappings: the rest read zeros", max);
     qsort(e, (size_t)m, sizeof *e, gm_cmp);
     for (int i = 0; i < m; i++) { lo[i] = e[i].lo; hi[i] = e[i].hi; bda[i] = e[i].bda; }

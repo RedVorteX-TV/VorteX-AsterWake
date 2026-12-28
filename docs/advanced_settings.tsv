@@ -588,6 +588,7 @@ DM_VK_FSR3_RESET	developer	Diagnostics			text			both
 DM_VK_FSR3_SHARP	developer	Graphics			text			both							
 DM_VK_FSR3_WAVE	developer	Diagnostics			text		1 (quad shuffles) with Turnip, 0 with other drivers	both							
 DM_VK_FSR_SHARP	developer	Graphics			text			both							
+DM_VK_FS_EARLY	developer	Graphics			text			both							
 DM_VK_FS_NAN_ZERO	developer	Graphics			text			both							
 DM_VK_GATE_AFTER_PRESENT	developer	Performance			text			both							
 DM_VK_GATE_CPU_MS	developer	Graphics			text			both							
@@ -860,6 +861,7 @@ DM_VK_REPLAY_HOT	developer	Performance			text			both
 DM_VK_REPLAY_NICE	developer	Graphics			text			both							
 DM_VK_RESOLVE_FIT	advanced	Graphics	Fit MSAA resolves	Menus or scenes appear garbled when resolving into a smaller image.	choice	Off=0;On=1	On	both							live
 DM_VK_REUP_LOG	developer	Diagnostics			text			both							
+DM_VK_RING_FIRST	developer	Graphics			text			both							
 DM_VK_RING_IDLE	developer	Graphics			text			both							
 DM_VK_ROWS	developer	Graphics			text			both							
 DM_VK_RP_AREA	developer	Graphics			text			both							

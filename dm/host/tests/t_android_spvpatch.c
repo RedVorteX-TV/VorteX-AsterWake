@@ -340,19 +340,32 @@ int main(void) {
         CHECK(!vka_spv_fout_comps(zw, sizeof zw / 4, m) && m[0] == 0xc, "stores into z and w only: mask %x", m[0]);
     }
     {   // A work ring's idle lanes leave after a number of empty takes (vka_spv_ring_idle, the profile's vk_ring_idle)
-        size_t rn = sizeof CS_RING / 4; uint32_t *r = vka_spv_ring_idle(CS_RING, rn, 1024, &on, err, sizeof err);
+        size_t rn = sizeof CS_RING / 4; uint32_t *r = vka_spv_ring_idle(CS_RING, rn, 1024, 16, &on, err, sizeof err);
         CHECK(r, "the ring's loop rewritten: %s", err);
         if (r) {
             CHECK(count_op(r, on, 237) == 1 && count_op(r, on, 246) == 1 && count_op(r, on, 248) == count_op(CS_RING, rn, 248), "the same take, loop and blocks");
             CHECK(count_op(r, on, 250) == count_op(CS_RING, rn, 250) + 1 && count_op(r, on, 249) + 1 == count_op(CS_RING, rn, 249), "the back edge is conditional now");
-            CHECK(count_op(r, on, 169) == 1 && count_op(r, on, 62) == 1, "one counter, set from the take's result");
+            CHECK(count_op(r, on, 169) == 2 && count_op(r, on, 62) == 2 + count_op(CS_RING, rn, 230), "the counter and its limit, set from the take's result; the limit after each store into the ring too");
             if (val) CHECK(validate(r, on, "work ring (idle lanes leave)"), "valid SPIR-V");
             free(r);
         }
+        static uint32_t cas[sizeof CS_RING / 4 + 9]; size_t cn = 0;   // a lane that puts work in the ring (OpAtomicCompareExchange) has the long limit from there on
+        for (size_t i = 0; i < rn;) {
+            size_t l = i < 5 ? 5 : CS_RING[i] >> 16; memcpy(cas + cn, CS_RING + i, l * 4); cn += l;
+            if (i >= 5 && (CS_RING[i] & 0xffff) == 237) {
+                const uint32_t *t = CS_RING + i; uint32_t x[] = {9u << 16 | 230, t[1], CS_RING[3], t[3], t[4], t[5], t[5], t[6], t[6]};
+                memcpy(cas + cn, x, sizeof x); cn += 9;
+            }
+            i += l;
+        }
+        cas[3]++; r = vka_spv_ring_idle(cas, cn, 1024, 16, &on, err, sizeof err);
+        CHECK(r && count_op(r, on, 62) == 3, "a store of the long limit after a lane's own work: %s", err);
+        if (r && val) CHECK(validate(r, on, "work ring (a lane that adds work)"), "valid SPIR-V");
+        free(r);
         static uint32_t two[sizeof CS_RING / 4]; memcpy(two, CS_RING, sizeof two);   // not a ring: the take's value is not 0
         for (size_t i = 5; i < rn; i += two[i] >> 16) if ((two[i] & 0xffff) == 237) two[i + 6] = two[i + 4];
-        CHECK(!vka_spv_ring_idle(two, rn, 1024, &on, err, sizeof err) && !err[0], "an OpAtomicUMin of another value is left alone: %s", err);
-        CHECK(!vka_spv_ring_idle(SPV_TRI_FRAG, sizeof SPV_TRI_FRAG / 4, 1024, &on, err, sizeof err) && !err[0], "a pixel shader is left alone: %s", err);
+        CHECK(!vka_spv_ring_idle(two, rn, 1024, 16, &on, err, sizeof err) && !err[0], "an OpAtomicUMin of another value is left alone: %s", err);
+        CHECK(!vka_spv_ring_idle(SPV_TRI_FRAG, sizeof SPV_TRI_FRAG / 4, 1024, 16, &on, err, sizeof err) && !err[0], "a pixel shader is left alone: %s", err);
     }
     {   // A pixel shader's NaN / infinite colour outputs written as 0 (vka_spv_fout_finite, the profile's fs_nan_zero): the selftest's whole vec4 store, and component stores
         size_t fn = sizeof SPV_TRI_FRAG / 4; int sites = -1;
@@ -542,6 +555,14 @@ int main(void) {
         x = vka_spv_pool_fb(SPV_PFB_FRAG, pn, 1, 0, 2, 0, 0, 1, &on, &sites, &early, err, sizeof err);
         CHECK(x && early == 0 && count_op(x, on, 16) == count_op(SPV_PFB_FRAG, pn, 16), "pool reads: without VKA_PFB_EARLY no mode added");
         if (x && val) CHECK(validate(x, on, "pool reads, late"), "pool reads (late) valid");
+        if (x) {   // that module writes memory itself now: early tests only where the profile allows them for such a shader (VKA_PFB_EARLY_OWN)
+            size_t yn = 0; uint32_t *y = vka_spv_pool_fb(x, on, 1, 0, 3, 0, VKA_PFB_EARLY, 1, &yn, &sites, &early, err, sizeof err);
+            CHECK(y && early == 0, "pool reads: a shader's own memory write keeps late tests (early %d) %s", early, err); free(y);
+            y = vka_spv_pool_fb(x, on, 1, 0, 3, 0, VKA_PFB_EARLY | VKA_PFB_EARLY_OWN, 1, &yn, &sites, &early, err, sizeof err);
+            CHECK(y && early > 0 && count_op(y, yn, 16) == count_op(x, on, 16) + 1, "pool reads: early tests with its own memory write (early %d) %s", early, err);
+            if (y && val) CHECK(validate(y, yn, "pool reads, own write, early"), "pool reads (own write, early) valid");
+            free(y);
+        }
         free(x);
         size_t dn = sizeof SPV_PFB_DISCARD / 4;
         x = vka_spv_pool_fb(SPV_PFB_DISCARD, dn, 1, 0, 2, 0, VKA_PFB_EARLY, 1, &on, &sites, &early, err, sizeof err);

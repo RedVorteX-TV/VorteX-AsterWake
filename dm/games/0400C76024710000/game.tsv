@@ -40,6 +40,7 @@ low_ram_app_pool_mb	6656
 vk_raw_page	1
 # The cluster culling shaders share work through a ring of 512 slots and their idle lanes spin until it is empty, which hung the GPU: they leave after two rounds of it without work
 vk_ring_idle	1024
+vk_fs_early	1
 # the NPDM declares 20 MB of system resource
 sys_resource	0x1400000
 

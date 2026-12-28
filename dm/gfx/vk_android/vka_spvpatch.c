@@ -1212,7 +1212,7 @@ out:
 // follow Anka Native's texture-use feedback (MIT, copyright 2026 seedds and 2026 EddizEge: vk_android_spv.py tex_feedback), which rewrites the library's modules at build time; here
 // the replay rewrites them at pipeline time, so no library changes. A pixel shader with a store loses its early depth test (its stores must not happen for fragments the
 // test would kill): VKA_PFB_EARLY adds EarlyFragmentTests where that gives the same result, which the module decides here (no discard, demote or terminate, no depth, sample
-// mask or stencil export, no other memory write; or one discard, the alpha test's under the alpha_spec constant, which the pipeline turns off) except for alpha to coverage
+// mask or stencil export, no other memory write unless VKA_PFB_EARLY_OWN allows it; or one discard, the alpha test's under the alpha_spec constant, which the pipeline turns off) except for alpha to coverage
 // and the alpha test, which the pipeline decides (vka_tex.c vka_tex_pfb_module gives a pipeline that needs late tests the module without the mode)
 enum { PF_BitwiseAnd = 199, PF_ShiftRightLogical = 194, PF_ShiftLeftLogical = 196, PF_AtomicOr = 241, PF_Demote = 5380, PF_EarlyFragmentTests = 9, PF_DepthReplacing = 12,
        PF_BISampleMask = 20, PF_BIFragDepth = 22, PF_BIStencilRef = 5014, PF_Fragment = 4, PF_GLCompute = 5 };
@@ -1293,7 +1293,7 @@ static int pf_pass(const uint32_t *w, size_t nw, uint32_t set, uint32_t tex_bind
     int exports = depth_mode;
     for (uint32_t id = 1; id < bound; id++) if (bi[id] && vsc[id] == SCOutput + 1 && (bi[id] - 1 == PF_BIFragDepth || bi[id] - 1 == PF_BISampleMask || bi[id] - 1 == PF_BIStencilRef)) exports = 1;
     // Early tests give the result late ones do: kind 1 always, kind 2 when the alpha test is off (its one discard, under the alpha_spec constant, the only one), 0 never
-    int kind = model != PF_Fragment || has_early || exports || mem_writes ? 0 : !kill ? 1 : kill == 1 && aspec ? 2 : 0;
+    int kind = model != PF_Fragment || has_early || exports || (mem_writes && !(flags & VKA_PFB_EARLY_OWN)) ? 0 : !kill ? 1 : kill == 1 && aspec ? 2 : 0;
     int add_early = (flags & VKA_PFB_EARLY) && kind;
     if (first_annot > first_fn) first_annot = first_fn;
     // New ids, in the same order in both passes: missing types, the buffer's types and variable, the constants; then each site's
@@ -2136,13 +2136,14 @@ fail:
 
 // vka_spv_ring_idle: a compute shader that shares work through a ring in a buffer ends its wait. Its lanes take a slot with OpAtomicUMin(slot, 0) in a loop they leave when
 // two counters of the buffer are both 0: until then every idle lane spins, and on Adreno the spinning waves can keep the wave that holds the work from running, for seconds or
-// for good (docs/reference/shaders.md "A work ring whose idle lanes spin"). Here a lane also leaves that loop after `limit` takes in a row that found nothing. A lane that holds
-// work, or has just added some, goes on until it finds none itself, so nothing is left behind as long as limit is more than the ring's slots (512 in the RE Engine's).
+// for good (docs/reference/shaders.md "A work ring whose idle lanes spin"). Here a lane also leaves that loop after a number of takes in a row that found nothing: `limit` of them
+// once it has found work or put some in the ring (an OpAtomicCompareExchange), `first` before that. A lane that put work in the ring goes on until it finds none itself, so
+// nothing is left behind as long as limit is more than the ring's slots (512 in the RE Engine's); one that never held any leaves nothing, so `first` can be short.
 // Only a module with one such take, in a loop whose merge block has no OpPhi. A malloc'd copy (*out_nw words); NULL with err empty when the module has no such loop, NULL with
 // the reason in err when it has one of another form
-enum { RI_IAdd = 128, RI_IEqual = 170, RI_LogicalAnd = 167, RI_Select = 169, RI_ULessThan = 176, RI_AtomicUMin = 237, RI_Phi = 245, RI_LoopMerge = 246, RI_Label = 248,
+enum { RI_IAdd = 128, RI_IEqual = 170, RI_LogicalAnd = 167, RI_Select = 169, RI_ULessThan = 176, RI_AtomicUMin = 237, RI_AtomicCAS = 230, RI_Phi = 245, RI_LoopMerge = 246, RI_Label = 248,
        RI_Branch = 249, RI_BranchConditional = 250, RI_ConstantNull = 46, RI_Constant = 43, RI_EntryPoint = 15, RI_Private = 6 };
-uint32_t *vka_spv_ring_idle(const uint32_t *w, size_t nw, uint32_t limit, size_t *out_nw, char *err, size_t errn) {
+uint32_t *vka_spv_ring_idle(const uint32_t *w, size_t nw, uint32_t limit, uint32_t first, size_t *out_nw, char *err, size_t errn) {
 #define FAIL(...) do { snprintf(err, errn, __VA_ARGS__); goto fail; } while (0)
     size_t *lab = NULL; uint8_t *zero = NULL; vec_t o = {0};   // lab[id]: the word its OpLabel is at
     if (err && errn) err[0] = 0;
@@ -2177,29 +2178,32 @@ uint32_t *vka_spv_ring_idle(const uint32_t *w, size_t nw, uint32_t limit, size_t
         else if (op == RI_BranchConditional && (w[i + 2] == h || w[i + 3] == h)) { if (w[i + 2] != h || w[i + 3] != m) FAIL("a back edge of another form"); back++; }
     }
     if (back != 1) FAIL("%d back edges", back);
-    uint32_t nb = bound, ty = w[take + 1], ptr = nb++, var = nb++, c0 = nb++, c1 = nb++, cl = nb++;
+    uint32_t nb = bound, ty = w[take + 1], ptr = nb++, var = nb++, c0 = nb++, c1 = nb++, cl = nb++, cf = nb++, vl = nb++;
     if (!put_n(&o, w, 5)) FAIL("out of memory");
     for (size_t i = 5; i < nw;) {
         uint32_t op = w[i] & 0xffff, len = w[i] >> 16; const uint32_t *in = w + i;
         if (i == first_fn) {
             uint32_t x[] = {4u << 16 | OpTypePointer, ptr, RI_Private, ty, 4u << 16 | RI_Constant, ty, c0, 0, 4u << 16 | RI_Constant, ty, c1, 1,
-                            4u << 16 | RI_Constant, ty, cl, limit, 5u << 16 | OpVariable, ptr, var, RI_Private, c0};
+                            4u << 16 | RI_Constant, ty, cl, limit, 4u << 16 | RI_Constant, ty, cf, first,
+                            5u << 16 | OpVariable, ptr, var, RI_Private, c0, 5u << 16 | OpVariable, ptr, vl, RI_Private, cf};
             if (!put_n(&o, x, sizeof x / 4)) FAIL("out of memory");
         }
         if (i > take && ((op == RI_Branch && in[1] == h) || (op == RI_BranchConditional && in[2] == h))) {   // the back edge: another pass while the lane's empty takes are below the limit
-            uint32_t l = nb++, c = nb++, x[] = {4u << 16 | OpLoad, ty, l, var, 5u << 16 | RI_ULessThan, t_bool, c, l, cl};
+            uint32_t l = nb++, c = nb++, t = nb++, x[] = {4u << 16 | OpLoad, ty, l, var, 4u << 16 | OpLoad, ty, t, vl, 5u << 16 | RI_ULessThan, t_bool, c, l, t};
             if (!put_n(&o, x, sizeof x / 4)) FAIL("out of memory");
             if (op == RI_BranchConditional) { uint32_t b = nb++, y[] = {5u << 16 | RI_LogicalAnd, t_bool, b, in[1], c}; if (!put_n(&o, y, 5)) FAIL("out of memory"); c = b; }
             uint32_t z[] = {4u << 16 | RI_BranchConditional, c, h, m}; if (!put_n(&o, z, 4)) FAIL("out of memory");
             i += len; continue;
         }
         if (!put_n(&o, in, len)) FAIL("out of memory");
-        if (op == RI_EntryPoint && w[1] >= 0x10400) { if (!put_n(&o, &var, 1)) FAIL("out of memory"); o.w[o.n - len - 1] = (len + 1) << 16 | op; }   // (1.4 on: the interface lists every global)
+        if (op == RI_EntryPoint && w[1] >= 0x10400) { uint32_t v2[] = {var, vl}; if (!put_n(&o, v2, 2)) FAIL("out of memory"); o.w[o.n - len - 2] = (len + 2) << 16 | op; }   // (1.4 on: the interface lists every global)
         if (i == take) {   // found nothing: one more; found work: from 0 again
-            uint32_t l = nb++, a = nb++, z = nb++, s = nb++, x[] = {4u << 16 | OpLoad, ty, l, var, 5u << 16 | RI_IAdd, ty, a, l, c1, 5u << 16 | RI_IEqual, t_bool, z, in[2], c0,
-                            6u << 16 | RI_Select, ty, s, z, a, c0, 3u << 16 | OpStore, var, s};
+            uint32_t l = nb++, a = nb++, z = nb++, s = nb++, t = nb++, k = nb++, x[] = {4u << 16 | OpLoad, ty, l, var, 5u << 16 | RI_IAdd, ty, a, l, c1, 5u << 16 | RI_IEqual, t_bool, z, in[2], c0,
+                            6u << 16 | RI_Select, ty, s, z, a, c0, 3u << 16 | OpStore, var, s,
+                            4u << 16 | OpLoad, ty, t, vl, 6u << 16 | RI_Select, ty, k, z, t, cl, 3u << 16 | OpStore, vl, k};
             if (!put_n(&o, x, sizeof x / 4)) FAIL("out of memory");
         }
+        if (op == RI_AtomicCAS) { uint32_t x[] = {3u << 16 | OpStore, vl, cl}; if (!put_n(&o, x, 3)) FAIL("out of memory"); }   // (work of its own in the ring)
         i += len;
     }
     o.w[3] = nb;

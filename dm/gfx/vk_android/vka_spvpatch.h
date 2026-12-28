@@ -49,7 +49,8 @@ int vka_spv_fout_comps(const uint32_t *w, size_t nw, uint8_t comp[8]);
 // alpha_spec: the SpecId of the alpha test's function (DMSH_VK_SPEC_ALPHA_FUNC). A malloc'd copy (*out_nw words; *sites the reads given code; *early 0 no mode added,
 // 1 added and right for every pipeline without alpha to coverage, 2 added and right only with the alpha test off too); NULL with err empty when the module reads no pool,
 // NULL with the reason in err when it cannot take the code (the module is then used as it is: its pool reads report nothing)
-enum { VKA_PFB_VTX_STORES = 1, VKA_PFB_EARLY = 2 };
+// VKA_PFB_EARLY_OWN (with VKA_PFB_EARLY; the profile's vk_fs_early): also one that writes memory itself, whose writes then no longer happen for fragments the tests kill
+enum { VKA_PFB_VTX_STORES = 1, VKA_PFB_EARLY = 2, VKA_PFB_EARLY_OWN = 4 };
 uint32_t *vka_spv_pool_fb(const uint32_t *w, size_t nw, uint32_t set, uint32_t tex_binding, uint32_t fb_set, uint32_t fb_binding, unsigned flags, uint32_t alpha_spec, size_t *out_nw, int *sites, int *early, char *err, size_t errn);
 // A pixel shader's user inputs moved to other locations, or made constant, for another earlier stage than its own (vka_spvpatch.c vka_spv_input_remap): the input at location
 // L < 16 moves to nibble L of map, or with nibble 0xf becomes a Private (0, 0, 0, 1). A malloc'd copy (*out_nw words; *moved / *consts the original locations of each kind);
@@ -67,7 +68,7 @@ uint32_t *vka_spv_rawload(const uint32_t *w, size_t nw, int mode, size_t *out_nw
 uint32_t *vka_spv_rawpage(const uint32_t *w, size_t nw, uint32_t head, size_t *out_nw, int *fns, char *err, size_t errn);
 // A compute shader's work ring: a lane leaves the loop of its OpAtomicUMin(slot, 0) after `limit` takes in a row that found nothing, instead of spinning until the ring's
 // counters are 0 (the profile's vk_ring_idle; vka_spvpatch.c). A malloc'd copy; NULL with err empty when the module has no such loop, with the reason when it is not rewritten
-uint32_t *vka_spv_ring_idle(const uint32_t *w, size_t nw, uint32_t limit, size_t *out_nw, char *err, size_t errn);
+uint32_t *vka_spv_ring_idle(const uint32_t *w, size_t nw, uint32_t limit, uint32_t first, size_t *out_nw, char *err, size_t errn);
 // A module that declares Int64 only to make physical storage buffer pointers from two 32-bit words (OpCompositeConstruct uvec2, OpBitcast to a 64-bit integer,
 // OpConvertUToPtr) made without 64-bit integers: each pointer an OpBitcast of its uvec2, Int64 and the 64-bit types gone (vka_spvpatch.c vka_spv_i64_ptr), for a device
 // without shaderInt64. A malloc'd copy (*out_nw words, *sites the pointers made); NULL with err empty when the module declares no Int64, NULL with the reason in err

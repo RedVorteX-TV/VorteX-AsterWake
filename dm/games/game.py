@@ -228,6 +228,8 @@ def header(g, runtime=False):
     # Android, devices of 12 GB or less (MemTotal up to 12 GiB; vka_lowram.h): defaults the Vulkan replay takes there only, for a profile that sets them. 0 = not set
     rpg = g.get('vk_raw_page', '0')   # raw global memory loads through the host's page table (vka_spvpatch.c vka_spv_rawpage; DM_VK_RAWPAGE overrides)
     if rpg not in ('0', '1'): sys.exit(f'{g.id}: vk_raw_page must be 0 or 1: {rpg}')
+    fse = g.get('vk_fs_early', '0')   # 1: pixel shaders that write memory themselves get early depth tests too where the picture is the same (vka_spvpatch.c VKA_PFB_EARLY_OWN; DM_VK_FS_EARLY overrides)
+    if fse not in ('0', '1'): sys.exit(f'{g.id}: vk_fs_early must be 0 or 1: {fse}')
     rgi = g.get('vk_ring_idle', '0')   # empty takes in a row after which a lane leaves a compute shader's work ring (vka_spvpatch.c vka_spv_ring_idle; DM_VK_RING_IDLE overrides); 0 = never
     if not rgi.isdigit() or int(rgi) > 1000000: sys.exit(f'{g.id}: vk_ring_idle must be 0 to 1000000: {rgi}')
     lpp = g.get('low_ram_place_part_mb', '0')   # memory pools of at least this many MiB placed by parts (vka_mem.c part_min; the default elsewhere 1024, DM_VK_PLACE_PART_MB overrides)
@@ -507,7 +509,7 @@ def header(g, runtime=False):
          f'#define DM_GAME_DRAW_BARRIERS_GAME {int(dbr == "game")}',
          f'#define DM_GAME_VCONV_RANGE {int(vcr == "on")}',
          f'#define DM_GAME_AV1_DAV1D {int(av1 == "dav1d")}',
-         f'#define DM_GAME_VK_RAW_PAGE {rpg}', f'#define DM_GAME_VK_RING_IDLE {int(rgi)}', f'#define DM_GAME_LOW_RAM_PLACE_PART_MB {int(lpp)}', f'#define DM_GAME_LOW_RAM_IMG_CACHE_MAX_MB {int(lic)}', f'#define DM_GAME_LOW_RAM_APP_POOL_MB {int(lap)}',
+         f'#define DM_GAME_VK_RAW_PAGE {rpg}', f'#define DM_GAME_VK_RING_IDLE {int(rgi)}', f'#define DM_GAME_VK_FS_EARLY {fse}', f'#define DM_GAME_LOW_RAM_PLACE_PART_MB {int(lpp)}', f'#define DM_GAME_LOW_RAM_IMG_CACHE_MAX_MB {int(lic)}', f'#define DM_GAME_LOW_RAM_APP_POOL_MB {int(lap)}',
          f'#define DM_GAME_ROMFS_SUBST {q(rsub)}',
          f'#define DM_GAME_WINDOW_FN {{{", ".join(wfn) or "{\"\", 0, 0, 0, 0}"}}}', f'#define DM_GAME_NWINDOW_FN {len(wfn)}',
          '#define DM_GAME_SHAPE_TABLE {' + (', '.join(shp) or '{"", "", {0}}') + '}', f'#define DM_GAME_NSHAPE_TABLE {len(shp)}',
